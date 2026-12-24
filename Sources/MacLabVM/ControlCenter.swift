@@ -8,6 +8,7 @@ struct ControlCenter: View {
     @ObservedObject var manager: VMManager
     @State private var creating = false
     @State private var confirmForce = false
+    @State private var forceTarget: VMRunTarget?
     @State private var editing: VMConfiguration?
     @State private var showArchive = false
     @State private var confirmArchive = false
@@ -39,9 +40,12 @@ struct ControlCenter: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if manager.activeID == vm.id {
-                                Circle().fill(.green).frame(width: 8, height: 8)
-                                    .accessibilityLabel(manager.activity.rawValue)
+                            let state = manager.state(of: vm.id)
+                            if manager.isActive(vm.id) {
+                                HStack(spacing: 4) {
+                                    Circle().fill(stateColor(state)).frame(width: 7, height: 7)
+                                    Text(state.rawValue).font(.caption2).foregroundStyle(.secondary)
+                                }.accessibilityLabel(state.rawValue)
                             }
                         }.padding(.vertical, 6).tag(vm.id)
                     }
@@ -58,11 +62,8 @@ struct ControlCenter: View {
                     }.padding(.horizontal, 14).padding(.vertical, 8)
                 }.buttonStyle(.plain).disabled(!manager.isReady)
                 Divider()
-                HStack {
-                    Image(systemName: "desktopcomputer")
-                    Text("Host: " + Architecture.host.title)
-                    Spacer()
-                }.font(.caption).foregroundStyle(.secondary).padding(14)
+                hostCapacity
+                    .padding(14)
             }.navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             if let vm = manager.selected {
@@ -94,10 +95,13 @@ struct ControlCenter: View {
                                                 set: { if !$0 { manager.error = nil } })) {
             Button("OK") { manager.error = nil }
         } message: { Text(manager.error ?? "") }
-        .confirmationDialog("Force power off?", isPresented: $confirmForce, titleVisibility: .visible) {
-            Button("Force stop", role: .destructive) { manager.forceStop() }
+        .confirmationDialog("Force power off?", isPresented: $confirmForce, titleVisibility: .visible,
+                            presenting: forceTarget) { target in
+            Button("Force stop \(target.name)", role: .destructive) { manager.forceStop(target) }
             Button("Cancel", role: .cancel) { }
-        } message: { Text("Unsaved guest data could be lost. Use only if a normal shutdown fails.") }
+        } message: { target in
+            Text("Unsaved data in \(target.name) could be lost. Use only if a normal shutdown fails.")
+        }
         .confirmationDialog("Archive virtual machine?", isPresented: $confirmArchive, titleVisibility: .visible,
                             presenting: archiveTarget) { vm in
             Button("Archive \(vm.name)") { manager.archive(vm.id) }
@@ -114,6 +118,46 @@ struct ControlCenter: View {
         }
     }
 
+    private func stateColor(_ state: VMActivity) -> Color {
+        switch state {
+        case .running: return .green
+        case .paused, .stopping, .changing: return .orange
+        case .installing, .starting: return .teal
+        case .stopped: return .secondary
+        }
+    }
+
+    private var hostCapacity: some View {
+        let budget = manager.hostBudget
+        let used = manager.committedResources
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("Host capacity", systemImage: "desktopcomputer")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Text("\(manager.activeCount) active").font(.caption2).foregroundStyle(.secondary)
+            }
+            HStack {
+                Text("Allocated vCPUs")
+                Spacer()
+                Text("\(used.cpuCount)/\(budget.guestCPULimit)").monospacedDigit()
+            }.font(.caption2).foregroundStyle(.secondary)
+            ProgressView(value: Double(min(used.cpuCount, budget.guestCPULimit)),
+                         total: Double(max(1, budget.guestCPULimit))).tint(.teal)
+            HStack {
+                Text("Allocated RAM")
+                Spacer()
+                Text(String(format: "%.1f/%.1f GiB", Double(used.memoryMiB) / 1024,
+                            Double(budget.guestMemoryLimitMiB) / 1024)).monospacedDigit()
+            }.font(.caption2).foregroundStyle(.secondary)
+            ProgressView(value: Double(min(used.memoryMiB, budget.guestMemoryLimitMiB)),
+                         total: Double(max(1, budget.guestMemoryLimitMiB))).tint(.teal)
+            Text(String(format: "%@ · %.1f GiB reserved for host", Architecture.host.title,
+                        Double(budget.hostReserveMiB) / 1024))
+                .font(.caption2).foregroundStyle(.secondary)
+        }.help("Configured guest allocations, not real-time CPU or memory usage.")
+    }
+
     private func symbol(_ guest: GuestOS) -> String {
         switch guest {
         case .linux: return "terminal"
@@ -123,9 +167,10 @@ struct ControlCenter: View {
     }
 
     private func details(_ vm: VMConfiguration) -> some View {
-        let active = manager.activeID == vm.id
+        let active = manager.isActive(vm.id)
         let state = manager.state(of: vm.id)
         let installationPending = vm.guest == .macOS && !manager.isInstalledMac(vm)
+        let blocker = active ? nil : manager.startBlockReason(for: vm)
         return ScrollView {
             VStack(alignment: .leading, spacing: 23) {
                 HStack(alignment: .center, spacing: 16) {
@@ -138,49 +183,59 @@ struct ControlCenter: View {
                         Text(vm.guest.title + " / " + vm.architecture.title).foregroundStyle(.secondary)
                         Label(state.rawValue, systemImage: "circle.fill")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(active ? Color.green : Color.secondary)
+                            .foregroundStyle(stateColor(state))
                     }
                     Spacer()
                     Menu {
                         Button("Edit settings…", systemImage: "gearshape") { editing = vm }
+                            .disabled(active)
                         if vm.guest == .linux && vm.backend == .apple {
                             Button("Clone…", systemImage: "plus.square.on.square") {
                                 cloneTarget = vm
                                 confirmClone = true
-                            }
+                            }.disabled(manager.hasActiveVM)
                         }
                         Button("Archive…", systemImage: "archivebox") {
                             archiveTarget = vm
                             confirmArchive = true
-                        }
+                        }.disabled(manager.hasActiveVM)
                     } label: {
                         Label("Manage", systemImage: "ellipsis.circle")
-                    }.disabled(manager.hasActiveVM)
+                    }.disabled(active)
                 }
                 HStack(spacing: 10) {
                     if active {
                         if vm.backend == .apple && [.running, .paused].contains(state) {
-                            Button("Show display", systemImage: "display") { manager.showDisplay() }
+                            Button("Show display", systemImage: "display") { manager.showDisplay(vm.id) }
                                 .buttonStyle(.borderedProminent).tint(.teal)
                         }
                         Button(state == .paused ? "Resume" : "Pause",
-                               systemImage: state == .paused ? "play.fill" : "pause.fill") { manager.pauseOrResume() }
+                               systemImage: state == .paused ? "play.fill" : "pause.fill") { manager.pauseOrResume(vm.id) }
                             .disabled(![.running, .paused].contains(state))
-                        Button("Shut down", systemImage: "power") { manager.shutdown() }
+                        Button("Shut down", systemImage: "power") { manager.shutdown(vm.id) }
                             .disabled(state != .running)
-                        Button("Force stop", systemImage: "stop.fill") { confirmForce = true }
+                        Button("Force stop", systemImage: "stop.fill") {
+                            if let target = manager.forceStopTarget(for: vm.id) {
+                                forceTarget = target
+                                confirmForce = true
+                            }
+                        }
                             .disabled(![.running, .paused].contains(state))
                     } else {
                         Button(installationPending ? "Install macOS" : "Start", systemImage: "play.fill") { manager.start(vm) }
                             .buttonStyle(.borderedProminent).tint(.teal)
-                            .disabled(manager.hasActiveVM || (installationPending && vm.mediaURL == nil))
+                            .disabled(blocker != nil || (installationPending && vm.mediaURL == nil))
                     }
+                }
+                if let blocker {
+                    Label(blocker, systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(.orange)
                 }
                 if active, vm.backend == .qemu {
                     Text("QEMU opens in a separate Cocoa window. Status reflects monitor requests, not verified guest readiness.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                if let message = manager.message {
+                if let message = manager.message(for: vm.id) {
                     Text(message).font(.callout).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 12) {
@@ -226,7 +281,7 @@ struct ControlCenter: View {
                                 Text("sudo mkdir -p /mnt/maclabshare\nsudo mount -t virtiofs -o ro maclabshare /mnt/maclabshare")
                                     .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                             }
-                            Button("Edit sharing…") { editing = vm }.disabled(manager.hasActiveVM)
+                            Button("Edit sharing…") { editing = vm }.disabled(active)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     } label: { Text("Shared directory").font(.headline) }
                 }

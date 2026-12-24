@@ -50,7 +50,7 @@ struct VMSettingsView: View {
                 Button("Save") {
                     if manager.updateSettings(draft) { dismiss() }
                     else { failure = manager.error; manager.error = nil }
-                }.keyboardShortcut(.defaultAction).disabled(manager.hasActiveVM)
+                }.keyboardShortcut(.defaultAction).disabled(manager.isActive(draft.id))
             }
         }.padding(24).frame(width: 580, height: 520)
     }

@@ -1,5 +1,5 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.1 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.2 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
@@ -11,7 +11,33 @@ Parallels Desktop. This source release is intended for local development on your
 > Start with a disposable Linux VM and report your first build/boot output before relying
 > on it for real workloads.
 
-## v0.2.0 development preview
+## v0.2.0-dev.2 — Concurrent native Linux sessions
+
+The development branch now supports multiple Apple-native Linux VMs in the same
+manager, including an installer and a running Linux guest. Each VM keeps its own
+session, display, state transitions and notices. Startup reservations are taken
+on the main actor before an asynchronous launch, and remain charged until the
+matching session's confirmed exit or failed start. Pause retains the reservation.
+
+Host capacity displays **configured allocations**, not live resource utilization:
+guest vCPU allocations are limited to the current active logical CPU count, and
+guest memory allocations are limited to physical memory minus a host reserve of
+the larger of 2048 MiB or one fifth of host RAM (rounded down to MiB).
+These are admission estimates, not a guarantee of OS memory availability.
+
+On a 14-logical-CPU, 24 GiB Mac, the budget is 14 vCPUs and 19,661 MiB
+(approximately 19.2 GiB) RAM. Two 4-vCPU/8192-MiB Linux VMs fit; a third
+8192-MiB VM is rejected until capacity is released.
+
+QEMU and macOS guests are still exclusive, including macOS restore. Stopped VM
+settings and media can be changed while a different VM runs. Archive, restore
+and clone require all VMs stopped. A copy-on-write clone has a distinct disk
+file identity, but its in-guest hostname, machine ID and SSH keys may still be
+duplicated; configure unique identities before concurrent network use.
+
+See [dev.2 testing and upgrade](Docs/V020_DEV2.md).
+
+## v0.2.0-dev.1 features
 
 This is the first development iteration after the user-reported successful Ubuntu
 Server installation using the native Apple backend. The v0.1.x data layout is
@@ -43,8 +69,7 @@ performed. Back up any valuable VM before testing this uncompiled preview.
 
   Unmount with `sudo umount /mnt/maclabshare`.
 
-- The management actions intentionally require all guests stopped. One active
-  VM is still supported at a time.
+- Archive, restore and cloning still require all guests stopped. v0.2.0-dev.2 permits concurrent Apple Linux sessions; each must be stopped before editing its hardware.
 
 See [v0.2.0 checklist](Docs/V020.md) for test and migration instructions.
 
@@ -78,11 +103,11 @@ installation. Do not expect a stock Windows 11 installer to complete successfull
 - Separate graphical display windows, basic keyboard/pointer, user-mode/NAT networking.
 - Start, pause, resume, guest shutdown request, and explicit confirmed force stop.
 - Eject/replace installer while stopped, reveal VM folder in Finder.
-- One active guest at a time; a process-level manager library lock; quit protection.
+- Concurrent native Apple Linux guests within a resource budget; exclusive QEMU/macOS guests; manager library lock; quit protection.
 - Native app-bundle packaging and ad-hoc code signing with virtualization entitlement.
 
 Not included: snapshots, live migration, permanent VM deletion, VM import, cloning for macOS/QEMU, resource monitor,
-concurrent VM execution, disk resizing, QMP state synchronization,
+concurrent QEMU/macOS execution, disk resizing, QMP state synchronization,
 USB device passthrough, sound, guest clipboard, writable or QEMU/macOS shared folders, full 3D graphics acceleration,
 seamless application integration, advanced networking, Windows virtual TPM or Secure Boot,
 download manager, and distributable/Notarized DMG.
@@ -136,7 +161,7 @@ paths and /opt/local, so Finder launches do not depend on your shell PATH.
 Unzip the source. From the extracted MacLabVM directory:
 
 ```bash
-cd MacLabVM-v0.2.0-dev.1
+cd MacLabVM-v0.2.0-dev.2
 ./Scripts/check-host.sh
 swift test
 ./Scripts/build-app.sh
@@ -263,7 +288,7 @@ and cross-architecture macOS emulation are not supported here.
 Only the relevant files are generated for each backend. Never edit VM files while running.
 To back up, fully shut down the guest, quit MacLabVM, and copy the entire VM folder with
 a tool that understands sparse files. Do not share macOS machine IDs across VMs. The reversible Archive tool moves a stopped VM into the hidden .archive subdirectory
-under VirtualMachines. Restore it in the v0.2.0-dev.1 Archive view. It is not a backup
+under VirtualMachines. Restore it in the Archive view. It is not a backup
 or snapshot, so keep independent backups.
 Rebuilding the app does not modify this location.
 

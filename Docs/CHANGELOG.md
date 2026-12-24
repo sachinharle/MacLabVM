@@ -1,3 +1,20 @@
+# v0.2.0-dev.2 — Native Linux multi-VM scheduler
+
+- Replaced single session ownership with a per-VM runtime map keyed by UUID.
+- Introduced a pure CPU/RAM budget policy and synchronous pre-launch reservations.
+- Concurrent Apple-native Linux guests are admitted if their total configured
+  resources fit. QEMU and macOS guests remain exclusive.
+- Per-run generation IDs prevent delayed callbacks and stale force-stop
+  confirmations from affecting a replacement session or a different VM.
+- All capacity remains reserved through startup, pause and stop transitions.
+- Added active disk file identity comparison to reject duplicate writable
+  disks (including hard links and symlinks) within the running manager.
+- Per-VM controls, status and notices; host allocation display; quit protection
+  across every active VM. Settings/media edits allowed only for the stopped VM.
+- Added resource-budget unit tests. New Swift code and multi-VM runtime behavior
+  are pending compilation and testing on actual Mac hardware.
+- No changes to persisted VM configuration or disk format.
+
 # v0.2.0-dev.1 — First management and integration iteration
 
 - Added backward-compatible optional `sharedFolderPath` in VM configuration.

@@ -14,8 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard manager?.hasActiveVM == true else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "A virtual machine is active"
-        alert.informativeText = "Shut down the guest or wait for installation to finish before quitting MacLabVM."
+        let count = manager?.activeCount ?? 0
+        alert.messageText = count == 1 ? "A virtual machine is active" : "\(count) virtual machines are active"
+        alert.informativeText = "Shut down every guest or wait for installation to finish before quitting MacLabVM."
         alert.addButton(withTitle: "Continue")
         alert.runModal()
         return .terminateCancel

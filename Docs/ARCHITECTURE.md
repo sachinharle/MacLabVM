@@ -20,7 +20,7 @@
 ```
 
 Each VM keeps a UUID directory and separate disk and identity/EFI files. VMManager
-owns exactly one session in v0.1. It checks host CPU and memory, media availability,
+owns a UUID-keyed set of sessions in v0.2.0-dev.2. It checks host CPU and memory, media availability,
 backend compatibility and disk access before launch. The manager lock prevents two
 normal app processes using the same library. It does not replace robust per-disk locks
 or orphan-process detection. VZ calls execute on the main actor and use async APIs.
@@ -46,7 +46,7 @@ acknowledgments, so lifecycle state is an optimistic representation of host requ
   interchangeable without deliberate conversion and driver validation.
 - NAT only, no host port forwarding by default. Keep guests and host software updated.
 - No privileged helper, App Sandbox disabled, no kernel extension, no root-required install.
-- One active VM to simplify ownership and resource usage; no live hardware editing.
+- Concurrent Apple-native Linux sessions only; QEMU/macOS exclusive; no live hardware editing.
 - Original native interface instead of copying proprietary app UI.
 
 ## Milestone roadmap
@@ -64,7 +64,7 @@ acknowledgments, so lifecycle state is an optimistic representation of host requ
    passthrough where supported.
 5. **Storage and scheduling:** safe VM deletion/import/export, clones, snapshots
    (QEMU QCOW2 or quiesced disk copies), configurable RAM/CPU settings,
-   multiple VMs and resource accounting, robust backup.
+   further multi-VM recovery and live resource monitoring, robust backup.
 6. **Scientific desktop workflow:** optional cloud-init Linux profiles, micromamba
    environments, GROMACS tooling, SSH and SLURM integration. Install ORCA only
    from a user-authorized source and according to its license. No external packages
@@ -73,3 +73,23 @@ acknowledgments, so lifecycle state is an optimistic representation of host requ
 Performance goals should be measured rather than assumed. Compare native Linux VZ
 and QEMU/HVF throughput, latency, RAM overhead, disk I/O and graphics. TCG is
 intended for compatibility rather than production numerical simulations.
+
+
+## Current runtime ownership (v0.2.0-dev.2)
+
+VMManager stores one ActiveRun per VM UUID, including the exact configuration
+snapshot, disk file identity, unique run generation and backend session. The
+main actor evaluates VMResourceBudget and installs the reservation before an
+async start can yield. Every lifecycle or exit callback must match the VM UUID
+and generation. The dictionary is the single authoritative source of active
+capacity; it is not mirrored into a separate counter. Session notices are
+indexed by UUID. No persistent runtime ownership is written into the VM files.
+
+The same generation is captured for the destructive force-stop confirmation.
+The user may switch VM selection or windows while the confirmation is open; an
+expired target is rejected rather than using the currently selected VM.
+
+The disk device/inode identity check protects against aliases to an already
+reserved disk in this manager. It does not protect against every external process,
+manual path changes, or orphaned QEMU. The library lock and existing QEMU locking
+remain important; QMP/orphan recovery is next.

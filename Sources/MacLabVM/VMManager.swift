@@ -4,17 +4,31 @@ import Darwin
 import Foundation
 import VMCore
 
+/// Tokens distinguish successive runs of the same VM and protect destructive
+/// confirmations and delayed callbacks from acting on a later session.
+struct VMRunTarget {
+    let id: UUID
+    let generation: UUID
+    let name: String
+}
+
 @MainActor
 final class VMManager: ObservableObject {
+    private struct ActiveRun {
+        let configuration: VMConfiguration
+        let generation: UUID
+        let diskIdentity: String
+        let session: VMSession
+        var activity: VMActivity
+    }
+
     @Published private(set) var machines: [VMConfiguration] = []
     @Published private(set) var archivedMachines: [VMConfiguration] = []
     @Published var selection: UUID?
-    @Published private(set) var activeID: UUID?
-    @Published private(set) var activity: VMActivity = .stopped
-    @Published var message: String?
+    @Published private var runs: [UUID: ActiveRun] = [:]
+    @Published private var notices: [UUID: String] = [:]
     @Published var error: String?
     private var store: VMStore?
-    private var session: VMSession?
     private var lockFD: Int32 = -1
 
     init() {
@@ -45,12 +59,26 @@ final class VMManager: ObservableObject {
 
     var selected: VMConfiguration? { machines.first { $0.id == selection } }
     var isReady: Bool { store != nil }
-    var hasActiveVM: Bool { activeID != nil }
-    func state(of id: UUID) -> VMActivity { id == activeID ? activity : .stopped }
+    var activeCount: Int { runs.count }
+    var hasActiveVM: Bool { !runs.isEmpty }
+    var hostBudget: VMResourceBudget { .currentHost }
+    var committedResources: VMResourceAllocation {
+        .total(runs.values.map { $0.configuration })
+    }
+    func isActive(_ id: UUID) -> Bool { runs[id] != nil }
+    func state(of id: UUID) -> VMActivity { runs[id]?.activity ?? .stopped }
+    func message(for id: UUID) -> String? { notices[id] }
     func vmFolder(_ id: UUID) -> URL? { store?.paths(for: id).directory }
     func isInstalledMac(_ vm: VMConfiguration) -> Bool {
         guard let paths = store?.paths(for: vm.id) else { return false }
         return FileManager.default.fileExists(atPath: paths.installedMarker.path)
+    }
+
+    func startBlockReason(for vm: VMConfiguration) -> String? {
+        do {
+            try hostBudget.validateAdmission(vm, active: runs.values.map { $0.configuration })
+            return nil
+        } catch { return error.localizedDescription }
     }
 
     func create(_ config: VMConfiguration) -> Bool {
@@ -61,13 +89,13 @@ final class VMManager: ObservableObject {
             try store.create(config)
             machines.append(config)
             selection = config.id
-            message = "VM created. Start it when installation media is ready."
+            notices[config.id] = "VM created. Start it when installation media is ready."
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
 
     func setMedia(_ url: URL?, for id: UUID) {
-        guard activeID != id, let store, let index = machines.firstIndex(where: { $0.id == id }) else { return }
+        guard !isActive(id), let store, let index = machines.firstIndex(where: { $0.id == id }) else { return }
         var config = machines[index]
         config.mediaPath = url?.path
         do {
@@ -75,55 +103,56 @@ final class VMManager: ObservableObject {
             try checkMedia(config)
             try store.save(config)
             machines[index] = config
-            message = url == nil ? "Installation media ejected." : "Installation media attached."
+            notices[id] = url == nil ? "Installation media ejected." : "Installation media attached."
         } catch { self.error = error.localizedDescription }
     }
 
     func updateSettings(_ draft: VMConfiguration) -> Bool {
-        guard !hasActiveVM, let store, let index = machines.firstIndex(where: { $0.id == draft.id }) else {
-            error = "Fully shut down the active VM before editing settings."; return false
+        guard !isActive(draft.id), let store, let index = machines.firstIndex(where: { $0.id == draft.id }) else {
+            error = "Fully shut down this VM before editing its settings."; return false
         }
         do {
             try draft.validate()
-            try validateResources(draft)
-            // The store reads the existing configuration and preserves immutable fields.
+            // Check individual fit; aggregate fit is checked again when starting.
+            try hostBudget.validateAdmission(draft, active: [])
             let updated = try store.editSettings(id: draft.id, name: draft.name,
                                                 cpuCount: draft.cpuCount, memoryMiB: draft.memoryMiB,
                                                 sharedFolderPath: draft.sharedFolderPath)
             machines[index] = updated
-            message = "VM settings saved. Changes take effect on the next start."
+            notices[draft.id] = "VM settings saved. Changes take effect on the next start."
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
 
     func cloneLinux(_ vm: VMConfiguration) {
+        // These filesystem operations remain globally exclusive in this preview.
         guard !hasActiveVM, let store, machines.contains(where: { $0.id == vm.id }) else {
-            error = "Fully shut down the active VM before cloning."; return
+            error = "Fully shut down all VMs before cloning."; return
         }
         do {
             let cloned = try store.cloneNativeLinux(id: vm.id, name: String(vm.name.prefix(94)) + " Copy")
             machines.append(cloned)
             selection = cloned.id
-            message = "Independent Linux disk clone created. Guest hostname and machine identity may need changing."
+            notices[cloned.id] = "Independent Linux disk clone created. Change duplicate guest hostname, machine ID and SSH host keys before using it alongside the original."
         } catch { self.error = error.localizedDescription }
     }
 
     func archive(_ id: UUID) {
         guard !hasActiveVM, let store, machines.contains(where: { $0.id == id }) else {
-            error = "Fully shut down the active VM before archiving."; return
+            error = "Fully shut down all VMs before archiving."; return
         }
         do {
             let archived = try store.archive(id: id)
             machines.removeAll { $0.id == id }
+            notices.removeValue(forKey: id)
             archivedMachines.append(archived)
             if selection == id { selection = machines.first?.id }
-            message = "VM archived. Its disk is intact; restore it from Archive."
         } catch { self.error = error.localizedDescription }
     }
 
     func restoreArchived(_ id: UUID) {
         guard !hasActiveVM, let store, archivedMachines.contains(where: { $0.id == id }) else {
-            error = "Fully shut down the active VM before restoring."; return
+            error = "Fully shut down all VMs before restoring."; return
         }
         do {
             let restored = try store.restore(id: id)
@@ -131,7 +160,7 @@ final class VMManager: ObservableObject {
             machines.append(restored)
             machines.sort { $0.createdAt < $1.createdAt }
             selection = restored.id
-            message = "VM restored without changing its disk or identity."
+            notices[id] = "VM restored without changing its disk or identity."
         } catch { self.error = error.localizedDescription }
     }
 
@@ -145,108 +174,138 @@ final class VMManager: ObservableObject {
         }
     }
 
-    private func validateResources(_ config: VMConfiguration) throws {
-        let host = ProcessInfo.processInfo
-        guard config.cpuCount <= host.activeProcessorCount else {
-            throw VMError("VM requests more vCPUs than the Mac currently provides.")
+    private func diskIdentity(_ url: URL) throws -> String {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              let device = attributes[.systemNumber] as? NSNumber,
+              let inode = attributes[.systemFileNumber] as? NSNumber else {
+            throw VMError("Could not establish a regular VM disk file identity.")
         }
-        let requested = UInt64(config.memoryMiB) * 1_048_576
-        let reserve = UInt64(2) * 1_073_741_824
-        guard requested + reserve <= host.physicalMemory else {
-            throw VMError("Reduce VM RAM to leave at least 2 GiB for macOS (more is recommended).")
-        }
+        return "\(device.stringValue):\(inode.stringValue)"
     }
 
-    private func preflight(_ config: VMConfiguration, paths: VMPaths) throws {
-        try config.validate()
-        try validateResources(config)
-        try store?.validateSharedFolder(config)
+    private func preflight(_ config: VMConfiguration, paths: VMPaths, store: VMStore) throws -> String {
+        try hostBudget.validateAdmission(config, active: runs.values.map { $0.configuration })
+        try store.validateSharedFolder(config)
         if config.guest != .macOS || !isInstalledMac(config) { try checkMedia(config) }
         guard FileManager.default.isWritableFile(atPath: paths.disk.path) else {
             throw VMError("VM disk is missing or not writable.")
         }
+        // Prevent accidental sharing of one writable disk via aliases, symlinks
+        // or hard links. A legitimate APFS clone has its own inode.
+        let proposed = try diskIdentity(paths.disk)
+        for active in runs.values {
+            guard proposed != active.diskIdentity else { throw VMError("Another VM already uses the same writable disk file.") }
+        }
+        return proposed
     }
 
-    func start(_ config: VMConfiguration) {
-        guard activeID == nil, let store else { return }
-        let paths = store.paths(for: config.id)
-        do { try preflight(config, paths: paths) }
-        catch { self.error = error.localizedDescription; return }
+    func start(_ requested: VMConfiguration) {
+        // Resolve the current configuration, not a stale SwiftUI snapshot.
+        guard let store, let config = machines.first(where: { $0.id == requested.id }) else { return }
+        let id = config.id
+        let paths = store.paths(for: id)
+        let identity: String
+        do { identity = try preflight(config, paths: paths, store: store) }
+        catch { self.error = "\(config.name): \(error.localizedDescription)"; return }
         let s: VMSession
         switch config.backend {
         case .apple: s = AppleSession(config: config, paths: paths)
         case .qemu: s = QEMUSession(config: config, paths: paths)
         }
-        activeID = config.id
-        activity = config.guest == .macOS && !isInstalledMac(config) ? .installing : .starting
-        message = activity == .installing ? "Restoring macOS. Do not quit or interrupt installation." : "Starting virtual machine…"
-        session = s
+        let generation = UUID()
+        let initialState: VMActivity = config.guest == .macOS && !isInstalledMac(config) ? .installing : .starting
+        // Admission and reservation both run synchronously on the main actor;
+        // no competing start can slip in before the reservation is visible.
+        runs[id] = ActiveRun(configuration: config, generation: generation, diskIdentity: identity,
+                             session: s, activity: initialState)
+        notices[id] = initialState == .installing ? "Restoring macOS. Do not quit or interrupt installation." : "Starting virtual machine…"
         s.onExit = { [weak self] problem in
-            guard let self, self.activeID == config.id else { return }
-            self.finish(problem)
+            self?.finish(id: id, generation: generation, problem: problem)
         }
         Task {
             do {
                 let state = try await s.start()
-                guard activeID == config.id, session === s else { return }
+                guard runs[id]?.generation == generation else { return }
                 if state == .stopped {
-                    finish(nil)
-                    message = "macOS restore complete. Eject the IPSW and click Start to boot."
+                    finish(id: id, generation: generation, problem: nil,
+                           notice: "macOS restore complete. Eject the IPSW and click Start to boot.")
                 } else {
-                    activity = state
-                    message = config.backend == .qemu ? "QEMU launched. Check its separate display window." : "VM running. Open its display window."
+                    updateActivity(id: id, generation: generation, state: state)
+                    notices[id] = config.backend == .qemu ? "QEMU launched. Check its separate display window." : "VM running. Open its display window."
                 }
             } catch {
-                guard session === s else { return }
-                finish(error.localizedDescription)
+                finish(id: id, generation: generation, problem: error.localizedDescription)
             }
         }
     }
 
-    func pauseOrResume() {
-        guard let s = session, activity == .running || activity == .paused else { return }
-        let old = activity
-        activity = .changing
+    func pauseOrResume(_ id: UUID) {
+        guard let run = runs[id], run.activity == .running || run.activity == .paused else { return }
+        let old = run.activity
+        updateActivity(id: id, generation: run.generation, state: .changing)
         Task {
             do {
-                if old == .running { try await s.pause() } else { try await s.resume() }
-                guard session === s else { return }
-                activity = old == .running ? .paused : .running
-                message = machines.first(where: { $0.id == activeID })?.backend == .qemu ? "QEMU monitor command sent; guest state is not independently verified." : activity.rawValue
+                if old == .running { try await run.session.pause() } else { try await run.session.resume() }
+                guard runs[id]?.generation == run.generation else { return }
+                let next: VMActivity = old == .running ? .paused : .running
+                updateActivity(id: id, generation: run.generation, state: next)
+                notices[id] = run.configuration.backend == .qemu ? "QEMU monitor command sent; guest state is not independently verified." : next.rawValue
             } catch {
-                guard session === s else { return }
-                activity = old; self.error = error.localizedDescription
+                guard runs[id]?.generation == run.generation else { return }
+                updateActivity(id: id, generation: run.generation, state: old)
+                self.error = "\(run.configuration.name): \(error.localizedDescription)"
             }
         }
     }
 
-    func shutdown() {
-        guard activity == .running, let s = session else { return }
+    func shutdown(_ id: UUID) {
+        guard let run = runs[id], run.activity == .running else { return }
         do {
-            try s.shutdown()
-            message = "Shutdown requested. Wait for the guest to stop; some guests ignore this request."
-        } catch { self.error = error.localizedDescription }
+            try run.session.shutdown()
+            notices[id] = "Shutdown requested. Wait for the guest to stop; some guests ignore this request."
+        } catch { self.error = "\(run.configuration.name): \(error.localizedDescription)" }
     }
 
-    func forceStop() {
-        guard let s = session, activity == .running || activity == .paused else { return }
-        let old = activity
-        activity = .stopping
+    func forceStopTarget(for id: UUID) -> VMRunTarget? {
+        guard let run = runs[id], run.activity == .running || run.activity == .paused else { return nil }
+        return VMRunTarget(id: id, generation: run.generation, name: run.configuration.name)
+    }
+
+    func forceStop(_ target: VMRunTarget) {
+        guard let run = runs[target.id], run.generation == target.generation,
+              run.activity == .running || run.activity == .paused else {
+            error = "The confirmed VM session is no longer eligible for force stop. No other session was affected."
+            return
+        }
+        let old = run.activity
+        updateActivity(id: target.id, generation: target.generation, state: .stopping)
         Task {
             do {
-                try await s.forceStop()
-                // Sessions deliver their own exit event. QEMU may exit asynchronously.
+                try await run.session.forceStop()
+                // Session ownership and resources are released only on the
+                // matching exit callback, never merely on sending the command.
             } catch {
-                guard session === s else { return }
-                activity = old; self.error = error.localizedDescription
+                guard runs[target.id]?.generation == target.generation else { return }
+                updateActivity(id: target.id, generation: target.generation, state: old)
+                self.error = "\(target.name): \(error.localizedDescription)"
             }
         }
     }
 
-    func showDisplay() { session?.showDisplay() }
-    private func finish(_ problem: String?) {
-        session = nil; activeID = nil; activity = .stopped
-        message = "Virtual machine stopped."
-        if let problem { error = problem }
+    func showDisplay(_ id: UUID) { runs[id]?.session.showDisplay() }
+
+    private func updateActivity(id: UUID, generation: UUID, state: VMActivity) {
+        guard var run = runs[id], run.generation == generation else { return }
+        run.activity = state
+        runs[id] = run
+    }
+
+    private func finish(id: UUID, generation: UUID, problem: String?, notice: String? = nil) {
+        guard let run = runs[id], run.generation == generation else { return }
+        run.session.onExit = nil
+        runs.removeValue(forKey: id)
+        notices[id] = notice ?? "Virtual machine stopped."
+        if let problem { error = "\(run.configuration.name): \(problem)" }
     }
 }

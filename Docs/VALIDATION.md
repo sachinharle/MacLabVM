@@ -1,3 +1,10 @@
+# v0.2.0-dev.2 validation
+
+The source iteration and new resource-budget XCTest cases require execution on
+a real Mac. No Swift compiler is installed in the Linux development workspace.
+Git history, archive integrity and build script/plist syntax checks are not
+substitutes for compiling or testing VMs. Follow [V020_DEV2.md](V020_DEV2.md).
+
 # v0.2.0-dev.1 validation
 
 The user confirmed the v0.1.x native ARM64 app compiled, was correctly signed,
