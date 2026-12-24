@@ -1,0 +1,42 @@
+# Validation status
+
+At delivery, the execution environment was Linux without Swift, the macOS SDK, or QEMU.
+The following checks were performed locally: Bash syntax, plist structure and required
+entitlement, package file presence and archive integrity. These do not verify Swift
+compilation or VM behavior. The XCTest sources are included but not executed.
+
+## On the first target Mac
+
+Run from the extracted project directory:
+
+```bash
+./Scripts/check-host.sh
+swift test
+./Scripts/build-app.sh
+codesign -d --entitlements :- dist/MacLabVM.app
+open dist/MacLabVM.app
+```
+
+If something fails, record macOS version, native architecture, Xcode/Swift version,
+the first compiler or launch error, and the applicable QEMU log. Do not send VM
+disk images, passwords, or license keys.
+
+## Manual smoke matrix (all pending)
+
+| Test | Apple Silicon | Intel Mac |
+|---|---|---|
+| Native build + signed app launch | Pending | Pending |
+| Creation, JSON reopen, duplicate-start rejection | Pending | Pending |
+| Native Linux ISO boot and install | Pending | Pending |
+| Linux installed disk reboot, NAT, keyboard, pointer | Pending | Pending |
+| Native pause / resume / shutdown | Pending | Pending |
+| QEMU native Linux ISO boot (HVF) | Pending | Pending |
+| QEMU cross-architecture Linux ISO boot (TCG) | Pending | Pending |
+| QEMU monitor controls and process exit handling | Pending | Pending |
+| macOS IPSW restore and installed VM boot | Pending | Not supported |
+| Windows installer experiment + device/driver checks | Pending | Pending |
+| Universal application build and architecture slices | Pending | Pending |
+
+Add results and exact OS/QEMU versions after testing; never treat these pending
+compatibility configurations as validated. Start with disposable guests and preserve
+backups before running meaningful workloads.

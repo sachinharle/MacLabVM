@@ -1,0 +1,96 @@
+import Foundation
+
+public struct QEMUFirmware {
+    public let code: URL
+    public let variables: URL
+    public init(code: URL, variables: URL) { self.code = code; self.variables = variables }
+}
+
+public struct QEMUTools {
+    public let executable: URL
+    public let firmware: QEMUFirmware
+    public init(executable: URL, firmware: QEMUFirmware) {
+        self.executable = executable; self.firmware = firmware
+    }
+    public static func discover(for architecture: Architecture,
+                                environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
+        let fm = FileManager.default
+        let prefixes = Architecture.host == .arm64 ? ["/opt/homebrew", "/usr/local"] : ["/usr/local", "/opt/homebrew"]
+        let bins = prefixes.map { $0 + "/bin" } +
+            ["/opt/local/bin"] + (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let explicit = environment["MACLAB_QEMU_BIN"]
+        let executablePaths = (explicit.map { [$0 + "/" + architecture.qemuBinary] } ?? []) +
+            bins.map { $0 + "/" + architecture.qemuBinary }
+        guard let exe = executablePaths.first(where: { fm.isExecutableFile(atPath: $0) }) else {
+            throw VMError("QEMU executable not found. Run brew install qemu, or set MACLAB_QEMU_BIN to its bin directory.")
+        }
+        let firmwareDirs = (environment["MACLAB_QEMU_SHARE"].map { [$0] } ?? []) +
+            prefixes.flatMap { [$0 + "/share/qemu", $0 + "/opt/qemu/share/qemu"] } +
+            ["/opt/local/share/qemu"]
+        let codeName = architecture == .arm64 ? "edk2-aarch64-code.fd" : "edk2-x86_64-code.fd"
+        // Newer QEMU distributions use architecture-specific template names;
+        // older distributions may use the historical ARM/i386 names.
+        let varsNames = architecture == .arm64
+            ? ["edk2-aarch64-vars.fd", "edk2-arm-vars.fd"]
+            : ["edk2-x86_64-vars.fd", "edk2-i386-vars.fd"]
+        for directory in firmwareDirs {
+            let folder = URL(fileURLWithPath: directory, isDirectory: true)
+            let code = folder.appendingPathComponent(codeName)
+            guard fm.isReadableFile(atPath: code.path) else { continue }
+            for name in varsNames {
+                let vars = folder.appendingPathComponent(name)
+                if fm.isReadableFile(atPath: vars.path) {
+                    return Self(executable: URL(fileURLWithPath: exe),
+                                firmware: QEMUFirmware(code: code, variables: vars))
+                }
+            }
+        }
+        throw VMError("No matching raw UEFI firmware pair for \(architecture.title): \(codeName) plus one of \(varsNames.joined(separator: ", ")). Set MACLAB_QEMU_SHARE to a directory containing a compatible pair from the same firmware distribution. Do not substitute another CPU architecture's variable store.")
+    }
+}
+
+public struct QEMUPlan {
+    public let executable: URL
+    public let arguments: [String]
+
+    // QEMU keyval options escape a literal comma by doubling it.
+    private static func escaped(_ path: URL) -> String {
+        path.path.replacingOccurrences(of: ",", with: ",,")
+    }
+
+    public init(config c: VMConfiguration, paths p: VMPaths, tools: QEMUTools,
+                host: Architecture = .host) throws {
+        try c.validate(host: host)
+        guard c.backend == .qemu else { throw VMError("VM does not use QEMU.") }
+        let native = c.architecture == host
+        let arm = c.architecture == .arm64
+        let linux = c.guest == .linux
+        var args: [String] = [
+            "-name", "MacLabVM", "-machine", arm ? "virt" : "q35",
+            "-accel", native ? "hvf" : "tcg",
+            "-cpu", native ? "host" : (arm ? "cortex-a72" : "max"),
+            "-smp", "\(c.cpuCount)", "-m", "\(c.memoryMiB)",
+            "-drive", "if=pflash,format=raw,readonly=on,file=\(Self.escaped(tools.firmware.code))",
+            "-drive", "if=pflash,format=raw,file=\(Self.escaped(p.qemuVars))",
+            "-drive", "if=none,id=osdisk,format=raw,file=\(Self.escaped(p.disk))",
+            "-device", linux ? "virtio-blk-pci,drive=osdisk,bootindex=2" : "nvme,drive=osdisk,serial=MACLABVM,bootindex=2",
+            "-device", "qemu-xhci,id=xhci",
+            "-device", "usb-kbd,bus=xhci.0",
+            "-device", "usb-tablet,bus=xhci.0",
+            "-netdev", "user,id=net0",
+            "-device", (!arm && !linux ? "e1000e" : "virtio-net-pci") + ",netdev=net0",
+            "-display", "cocoa", "-monitor", "stdio", "-serial", "none"
+        ]
+        if arm {
+            args += ["-device", linux ? "virtio-gpu-pci" : "ramfb"]
+        } else {
+            args += ["-vga", linux ? "virtio" : "std"]
+        }
+        if let media = c.mediaURL {
+            args += ["-drive", "if=none,id=installer,media=cdrom,format=raw,readonly=on,file=\(Self.escaped(media))",
+                     "-device", "usb-storage,bus=xhci.0,drive=installer,bootindex=1"]
+        }
+        self.executable = tools.executable
+        self.arguments = args
+    }
+}
