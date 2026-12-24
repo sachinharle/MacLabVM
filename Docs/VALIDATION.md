@@ -1,3 +1,11 @@
+# v0.2.0-dev.1 validation
+
+The user confirmed the v0.1.x native ARM64 app compiled, was correctly signed,
+and installed an Ubuntu Server guest successfully. This confirms that tested
+baseline on that Mac, not the new feature implementation. The new source was
+not compiled here (Linux workspace without Swift/Xcode). Run the full new
+checklist in [V020.md](V020.md).
+
 # Validation status
 
 At delivery, the execution environment was Linux without Swift, the macOS SDK, or QEMU.

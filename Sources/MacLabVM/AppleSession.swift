@@ -49,6 +49,13 @@ final class AppleSession: NSObject, VMSession, VZVirtualMachineDelegate {
         let display = VZVirtioGraphicsDeviceConfiguration()
         display.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1440, heightInPixels: 900)]
         c.graphicsDevices = [display]
+        if let folder = config.sharedFolderURL {
+            let directory = VZSharedDirectory(url: folder, readOnly: true)
+            let share = VZSingleDirectoryShare(directory: directory)
+            let device = VZVirtioFileSystemDeviceConfiguration(tag: "maclabshare")
+            device.share = share
+            c.directorySharingDevices = [device]
+        }
         if let media = config.mediaURL {
             let attachment = try VZDiskImageStorageDeviceAttachment(url: media, readOnly: true)
             c.storageDevices.append(VZUSBMassStorageDeviceConfiguration(attachment: attachment))

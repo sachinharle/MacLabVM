@@ -1,3 +1,17 @@
+# v0.2.0-dev.1 — First management and integration iteration
+
+- Added backward-compatible optional `sharedFolderPath` in VM configuration.
+- Added stopped-VM name, vCPU, and RAM editing with host resource checks.
+- Added reversible archive and restore; no permanent deletion.
+- Added APFS copy-on-write disk cloning of stopped native Apple Linux guests.
+  Clone gets a new VM UUID; shared directory and installer are detached.
+- Added explicit read-only VirtioFS host directory sharing for Apple Linux.
+- Added tests for legacy config decoding, settings persistence, share restrictions,
+  archive/disk preservation, and APFS clone independence.
+- Single-session restriction retained. No disk resize, Windows TPM, or multi-VM
+  scheduler in this iteration; these remain future milestones.
+- macOS SDK compilation and runtime test of the new code pending.
+
 # v0.1.1 — Build and firmware discovery hotfix
 
 Based on the Apple Silicon target-Mac build log: macOS 27.3.1,

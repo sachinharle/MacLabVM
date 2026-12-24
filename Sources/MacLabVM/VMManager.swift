@@ -7,6 +7,7 @@ import VMCore
 @MainActor
 final class VMManager: ObservableObject {
     @Published private(set) var machines: [VMConfiguration] = []
+    @Published private(set) var archivedMachines: [VMConfiguration] = []
     @Published var selection: UUID?
     @Published private(set) var activeID: UUID?
     @Published private(set) var activity: VMActivity = .stopped
@@ -32,6 +33,7 @@ final class VMManager: ObservableObject {
             lockFD = fd
             let store = VMStore(root: root)
             machines = try store.load()
+            archivedMachines = try store.loadArchived()
             self.store = store
             selection = machines.first?.id
         } catch { self.error = error.localizedDescription }
@@ -55,6 +57,7 @@ final class VMManager: ObservableObject {
         guard let store else { return false }
         do {
             try checkMedia(config)
+            try store.validateSharedFolder(config)
             try store.create(config)
             machines.append(config)
             selection = config.id
@@ -76,6 +79,62 @@ final class VMManager: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func updateSettings(_ draft: VMConfiguration) -> Bool {
+        guard !hasActiveVM, let store, let index = machines.firstIndex(where: { $0.id == draft.id }) else {
+            error = "Fully shut down the active VM before editing settings."; return false
+        }
+        do {
+            try draft.validate()
+            try validateResources(draft)
+            // The store reads the existing configuration and preserves immutable fields.
+            let updated = try store.editSettings(id: draft.id, name: draft.name,
+                                                cpuCount: draft.cpuCount, memoryMiB: draft.memoryMiB,
+                                                sharedFolderPath: draft.sharedFolderPath)
+            machines[index] = updated
+            message = "VM settings saved. Changes take effect on the next start."
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    func cloneLinux(_ vm: VMConfiguration) {
+        guard !hasActiveVM, let store, machines.contains(where: { $0.id == vm.id }) else {
+            error = "Fully shut down the active VM before cloning."; return
+        }
+        do {
+            let cloned = try store.cloneNativeLinux(id: vm.id, name: String(vm.name.prefix(94)) + " Copy")
+            machines.append(cloned)
+            selection = cloned.id
+            message = "Independent Linux disk clone created. Guest hostname and machine identity may need changing."
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func archive(_ id: UUID) {
+        guard !hasActiveVM, let store, machines.contains(where: { $0.id == id }) else {
+            error = "Fully shut down the active VM before archiving."; return
+        }
+        do {
+            let archived = try store.archive(id: id)
+            machines.removeAll { $0.id == id }
+            archivedMachines.append(archived)
+            if selection == id { selection = machines.first?.id }
+            message = "VM archived. Its disk is intact; restore it from Archive."
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func restoreArchived(_ id: UUID) {
+        guard !hasActiveVM, let store, archivedMachines.contains(where: { $0.id == id }) else {
+            error = "Fully shut down the active VM before restoring."; return
+        }
+        do {
+            let restored = try store.restore(id: id)
+            archivedMachines.removeAll { $0.id == id }
+            machines.append(restored)
+            machines.sort { $0.createdAt < $1.createdAt }
+            selection = restored.id
+            message = "VM restored without changing its disk or identity."
+        } catch { self.error = error.localizedDescription }
+    }
+
     private func checkMedia(_ config: VMConfiguration) throws {
         if let url = config.mediaURL {
             guard FileManager.default.isReadableFile(atPath: url.path) else {
@@ -86,8 +145,7 @@ final class VMManager: ObservableObject {
         }
     }
 
-    private func preflight(_ config: VMConfiguration, paths: VMPaths) throws {
-        try config.validate()
+    private func validateResources(_ config: VMConfiguration) throws {
         let host = ProcessInfo.processInfo
         guard config.cpuCount <= host.activeProcessorCount else {
             throw VMError("VM requests more vCPUs than the Mac currently provides.")
@@ -97,6 +155,12 @@ final class VMManager: ObservableObject {
         guard requested + reserve <= host.physicalMemory else {
             throw VMError("Reduce VM RAM to leave at least 2 GiB for macOS (more is recommended).")
         }
+    }
+
+    private func preflight(_ config: VMConfiguration, paths: VMPaths) throws {
+        try config.validate()
+        try validateResources(config)
+        try store?.validateSharedFolder(config)
         if config.guest != .macOS || !isInstalledMac(config) { try checkMedia(config) }
         guard FileManager.default.isWritableFile(atPath: paths.disk.path) else {
             throw VMError("VM disk is missing or not writable.")

@@ -8,6 +8,12 @@ struct ControlCenter: View {
     @ObservedObject var manager: VMManager
     @State private var creating = false
     @State private var confirmForce = false
+    @State private var editing: VMConfiguration?
+    @State private var showArchive = false
+    @State private var confirmArchive = false
+    @State private var confirmClone = false
+    @State private var archiveTarget: VMConfiguration?
+    @State private var cloneTarget: VMConfiguration?
 
     var body: some View {
         NavigationSplitView {
@@ -41,6 +47,17 @@ struct ControlCenter: View {
                     }
                 }.listStyle(.sidebar)
                 Divider()
+                Button {
+                    showArchive = true
+                } label: {
+                    HStack {
+                        Image(systemName: "archivebox")
+                        Text("Archive")
+                        Spacer()
+                        Text("\(manager.archivedMachines.count)").foregroundStyle(.secondary)
+                    }.padding(.horizontal, 14).padding(.vertical, 8)
+                }.buttonStyle(.plain).disabled(!manager.isReady)
+                Divider()
                 HStack {
                     Image(systemName: "desktopcomputer")
                     Text("Host: " + Architecture.host.title)
@@ -67,7 +84,13 @@ struct ControlCenter: View {
         .sheet(isPresented: $creating) {
             CreateVMView(manager: manager)
         }
-        .alert("MacLabVM", isPresented: Binding(get: { manager.error != nil && !creating },
+        .sheet(item: $editing) { vm in
+            VMSettingsView(manager: manager, vm: vm)
+        }
+        .sheet(isPresented: $showArchive) {
+            ArchiveView(manager: manager)
+        }
+        .alert("MacLabVM", isPresented: Binding(get: { manager.error != nil && !creating && editing == nil && !showArchive },
                                                 set: { if !$0 { manager.error = nil } })) {
             Button("OK") { manager.error = nil }
         } message: { Text(manager.error ?? "") }
@@ -75,6 +98,20 @@ struct ControlCenter: View {
             Button("Force stop", role: .destructive) { manager.forceStop() }
             Button("Cancel", role: .cancel) { }
         } message: { Text("Unsaved guest data could be lost. Use only if a normal shutdown fails.") }
+        .confirmationDialog("Archive virtual machine?", isPresented: $confirmArchive, titleVisibility: .visible,
+                            presenting: archiveTarget) { vm in
+            Button("Archive \(vm.name)") { manager.archive(vm.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The VM and its disk are moved to Archive, not deleted. Make sure the guest is fully powered off.")
+        }
+        .confirmationDialog("Clone Linux VM?", isPresented: $confirmClone, titleVisibility: .visible,
+                            presenting: cloneTarget) { vm in
+            Button("Create independent disk clone") { manager.cloneLinux(vm) }
+            Button("Cancel", role: .cancel) {}
+        } message: { vm in
+            Text("Create a copy of \(vm.name) using APFS copy-on-write. Installer media and shared folders are detached. The clone retains the guest OS hostname, accounts and machine ID; change them as appropriate.")
+        }
     }
 
     private func symbol(_ guest: GuestOS) -> String {
@@ -104,6 +141,21 @@ struct ControlCenter: View {
                             .foregroundStyle(active ? Color.green : Color.secondary)
                     }
                     Spacer()
+                    Menu {
+                        Button("Edit settings…", systemImage: "gearshape") { editing = vm }
+                        if vm.guest == .linux && vm.backend == .apple {
+                            Button("Clone…", systemImage: "plus.square.on.square") {
+                                cloneTarget = vm
+                                confirmClone = true
+                            }
+                        }
+                        Button("Archive…", systemImage: "archivebox") {
+                            archiveTarget = vm
+                            confirmArchive = true
+                        }
+                    } label: {
+                        Label("Manage", systemImage: "ellipsis.circle")
+                    }.disabled(manager.hasActiveVM)
                 }
                 HStack(spacing: 10) {
                     if active {
@@ -164,6 +216,20 @@ struct ControlCenter: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 } label: { Text("Installation media").font(.headline) }
+                if vm.supportsSharedFolder {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(vm.sharedFolderURL?.path ?? "No shared directory")
+                                .font(.callout).textSelection(.enabled)
+                            if vm.sharedFolderURL != nil {
+                                Text("Read-only VirtioFS share · maclabshare").font(.caption).foregroundStyle(.secondary)
+                                Text("sudo mkdir -p /mnt/maclabshare\nsudo mount -t virtiofs -o ro maclabshare /mnt/maclabshare")
+                                    .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            }
+                            Button("Edit sharing…") { editing = vm }.disabled(manager.hasActiveVM)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    } label: { Text("Shared directory").font(.headline) }
+                }
                 if vm.guest == .windows {
                     Label("Windows is experimental. Windows 11 TPM, Secure Boot and guest drivers are not fully supported.",
                           systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)

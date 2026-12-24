@@ -1,5 +1,5 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.1.1 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.1 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
@@ -10,6 +10,43 @@ Parallels Desktop. This source release is intended for local development on your
 > QEMU, macOS, or Mac hardware. No macOS build or actual guest boot has been verified.
 > Start with a disposable Linux VM and report your first build/boot output before relying
 > on it for real workloads.
+
+## v0.2.0 development preview
+
+This is the first development iteration after the user-reported successful Ubuntu
+Server installation using the native Apple backend. The v0.1.x data layout is
+unchanged. The new `sharedFolderPath` configuration key is optional, allowing
+old JSON files to decode without a migration. No disk resize or conversion is
+performed. Back up any valuable VM before testing this uncompiled preview.
+
+- Select a stopped VM and use **Manage → Edit settings** to edit the name,
+  allocated vCPUs and RAM. The UUID, disk and EFI state are retained.
+- **Manage → Clone** makes an independent copy-on-write disk clone of a stopped
+  Apple Linux VM on APFS, with a new VM UUID and virtual MAC address. It does
+  not clone macOS or QEMU VMs. The guest hostname, user accounts, SSH host keys
+  and OS machine ID remain duplicated, so regenerate guest identities before
+  exposing both hosts to a network. Installer media and host shares are detached
+  from the clone. No fallback full-disk copy is performed.
+- **Manage → Archive** moves the complete VM directory into the hidden archive
+  folder inside the existing library. **Archive → Restore** brings it back.
+  Archiving does not reclaim disk space or permanently delete VM data.
+- **Shared directory** for Apple Linux is opt-in, read-only, and applied at
+  next boot. Choose a dedicated data folder, not your home directory or VM
+  library. Do not share confidential files or links pointing to them. In an
+  Ubuntu guest with VirtioFS-enabled kernel:
+
+  ```bash
+  sudo mkdir -p /mnt/maclabshare
+  sudo mount -t virtiofs -o ro maclabshare /mnt/maclabshare
+  ls -la /mnt/maclabshare
+  ```
+
+  Unmount with `sudo umount /mnt/maclabshare`.
+
+- The management actions intentionally require all guests stopped. One active
+  VM is still supported at a time.
+
+See [v0.2.0 checklist](Docs/V020.md) for test and migration instructions.
 
 ## What this version targets
 
@@ -44,9 +81,9 @@ installation. Do not expect a stock Windows 11 installer to complete successfull
 - One active guest at a time; a process-level manager library lock; quit protection.
 - Native app-bundle packaging and ad-hoc code signing with virtualization entitlement.
 
-Not included: snapshots, live migration, VM deletion/import/cloning, resource monitor,
-concurrent VM execution, RAM/CPU/disk editing after creation, QMP state synchronization,
-USB device passthrough, sound, guest clipboard/shared folders, full 3D graphics acceleration,
+Not included: snapshots, live migration, permanent VM deletion, VM import, cloning for macOS/QEMU, resource monitor,
+concurrent VM execution, disk resizing, QMP state synchronization,
+USB device passthrough, sound, guest clipboard, writable or QEMU/macOS shared folders, full 3D graphics acceleration,
 seamless application integration, advanced networking, Windows virtual TPM or Secure Boot,
 download manager, and distributable/Notarized DMG.
 
@@ -99,7 +136,7 @@ paths and /opt/local, so Finder launches do not depend on your shell PATH.
 Unzip the source. From the extracted MacLabVM directory:
 
 ```bash
-cd MacLabVM-v0.1.1
+cd MacLabVM-v0.2.0-dev.1
 ./Scripts/check-host.sh
 swift test
 ./Scripts/build-app.sh
@@ -225,9 +262,9 @@ and cross-architecture macOS emulation are not supported here.
 
 Only the relevant files are generated for each backend. Never edit VM files while running.
 To back up, fully shut down the guest, quit MacLabVM, and copy the entire VM folder with
-a tool that understands sparse files. Do not share macOS machine IDs across VMs. No
-snapshot or deletion UI is included: move (don't immediately delete) a stopped VM folder
-to an external archive location only after quitting the manager, and keep backups.
+a tool that understands sparse files. Do not share macOS machine IDs across VMs. The reversible Archive tool moves a stopped VM into the hidden .archive subdirectory
+under VirtualMachines. Restore it in the v0.2.0-dev.1 Archive view. It is not a backup
+or snapshot, so keep independent backups.
 Rebuilding the app does not modify this location.
 
 ## 8. Project architecture

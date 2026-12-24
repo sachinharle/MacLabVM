@@ -7,3 +7,13 @@ dist/
 *.iso
 *.ipsw
 *.log
+*.bundle
+*.qcow2
+*.img
+*.ipsw
+*.iso
+*.bin
+.env
+.env.*
+*.pem
+*.key

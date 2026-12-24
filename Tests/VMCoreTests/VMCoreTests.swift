@@ -91,4 +91,100 @@ final class VMCoreTests: XCTestCase {
         let oldTools = try QEMUTools.discover(for: .arm64, environment: environment)
         XCTAssertEqual(oldTools.firmware.variables.lastPathComponent, historical.lastPathComponent)
     }
+
+    func testLegacyConfigWithoutSharedFolderDecodes() throws {
+        let original = VMConfiguration(name: "Existing Ubuntu", architecture: .arm64)
+        let encoded = try JSONEncoder().encode(original)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        json.removeValue(forKey: "sharedFolderPath")
+        let legacy = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try JSONDecoder().decode(VMConfiguration.self, from: legacy)
+        XCTAssertEqual(decoded, original)
+        XCTAssertNil(decoded.sharedFolderURL)
+    }
+
+    func testEditAndArchivePreserveExistingDiskAndIdentity() throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("VMs")
+        let store = VMStore(root: root)
+        let original = VMConfiguration(name: "Ubuntu", architecture: .arm64, diskGiB: 16)
+        try store.create(original, host: .arm64)
+        let p = store.paths(for: original.id)
+        let signature = Data("guest-data".utf8)
+        let handle = try FileHandle(forWritingTo: p.disk)
+        try handle.write(contentsOf: signature)
+        try handle.close()
+        try Data("efi-state".utf8).write(to: p.efi)
+        let share = parent.appendingPathComponent("Share")
+        try fm.createDirectory(at: share, withIntermediateDirectories: true)
+        let edited = try store.editSettings(id: original.id, name: "New Name", cpuCount: 4,
+                                            memoryMiB: 8192, sharedFolderPath: share.path, host: .arm64)
+        XCTAssertEqual(edited.id, original.id)
+        XCTAssertEqual(edited.diskGiB, original.diskGiB)
+        XCTAssertEqual(edited.backend, original.backend)
+        XCTAssertEqual(edited.createdAt, original.createdAt)
+        XCTAssertEqual(edited.sharedFolderPath, share.path)
+        XCTAssertEqual(try store.load(), [edited])
+        XCTAssertThrowsError(try store.editSettings(id: original.id, name: "Oops", cpuCount: 0,
+                                                    memoryMiB: 8192, sharedFolderPath: nil, host: .arm64))
+        XCTAssertEqual(try store.load(), [edited])
+        XCTAssertThrowsError(try store.editSettings(id: original.id, name: "Bad share", cpuCount: 4,
+                                                    memoryMiB: 8192, sharedFolderPath: root.path, host: .arm64))
+        XCTAssertEqual(try store.archive(id: original.id), edited)
+        XCTAssertTrue(try store.load().isEmpty)
+        XCTAssertEqual(try store.loadArchived(), [edited])
+        XCTAssertFalse(fm.fileExists(atPath: p.directory.path))
+        XCTAssertEqual(try store.restore(id: original.id), edited)
+        XCTAssertTrue(try store.loadArchived().isEmpty)
+        XCTAssertEqual(try store.load(), [edited])
+        let restoredDisk = try FileHandle(forReadingFrom: p.disk)
+        defer { try? restoredDisk.close() }
+        XCTAssertEqual(try restoredDisk.read(upToCount: signature.count), signature)
+        XCTAssertEqual(try Data(contentsOf: p.efi), Data("efi-state".utf8))
+    }
+
+    func testSharingRejectsWindowsAndQEMU() {
+        let vm = VMConfiguration(guest: .windows, architecture: .arm64, backend: .qemu,
+                                 sharedFolderPath: "/tmp/share")
+        XCTAssertThrowsError(try vm.validate(host: .arm64))
+        let linux = VMConfiguration(guest: .linux, architecture: .arm64, backend: .qemu,
+                                    sharedFolderPath: "/tmp/share")
+        XCTAssertThrowsError(try linux.validate(host: .arm64))
+    }
+
+    #if os(macOS)
+    func testNativeLinuxCopyOnWriteClone() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let store = VMStore(root: root)
+        let original = VMConfiguration(name: "Ubuntu", architecture: .host, diskGiB: 16)
+        try store.create(original)
+        let source = store.paths(for: original.id)
+        let data = Data("original".utf8)
+        let handle = try FileHandle(forWritingTo: source.disk)
+        try handle.write(contentsOf: data)
+        try handle.close()
+        let copy: VMConfiguration
+        do { copy = try store.cloneNativeLinux(id: original.id, name: "Ubuntu Copy") }
+        catch let error as VMError where error.message.contains("Copy-on-write disk clone failed") {
+            XCTAssertEqual(try store.load(), [original])
+            throw XCTSkip("Temporary directory does not support this copy-on-write clone")
+        }
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertEqual(copy.diskGiB, original.diskGiB)
+        XCTAssertNil(copy.mediaPath)
+        XCTAssertNil(copy.sharedFolderPath)
+        let copyPath = store.paths(for: copy.id).disk
+        let copyHandle = try FileHandle(forWritingTo: copyPath)
+        try copyHandle.write(contentsOf: Data("modified".utf8))
+        try copyHandle.close()
+        let sourceRead = try FileHandle(forReadingFrom: source.disk)
+        defer { try? sourceRead.close() }
+        XCTAssertEqual(try sourceRead.read(upToCount: data.count), data)
+        XCTAssertEqual(try store.load().count, 2)
+    }
+    #endif
 }

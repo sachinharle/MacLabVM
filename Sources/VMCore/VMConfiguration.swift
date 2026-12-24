@@ -51,20 +51,28 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
     public var diskGiB: Int
     public var mediaPath: String?
     public var createdAt: Date
+    // Optional for backward-compatible decoding of v0.1.x configuration files.
+    public var sharedFolderPath: String?
 
     public init(id: UUID = UUID(), name: String = "Linux VM", guest: GuestOS = .linux,
                 architecture: Architecture = .host, backend: Backend = .apple,
                 cpuCount: Int = 2, memoryMiB: Int = 4096, diskGiB: Int = 32,
-                mediaPath: String? = nil, createdAt: Date = Date()) {
+                mediaPath: String? = nil, createdAt: Date = Date(), sharedFolderPath: String? = nil) {
         self.id = id; self.name = name; self.guest = guest
         self.architecture = architecture; self.backend = backend
         self.cpuCount = cpuCount; self.memoryMiB = memoryMiB; self.diskGiB = diskGiB
         self.mediaPath = mediaPath; self.createdAt = createdAt
+        self.sharedFolderPath = sharedFolderPath
     }
     public var mediaURL: URL? {
         guard let mediaPath, !mediaPath.isEmpty else { return nil }
         return URL(fileURLWithPath: mediaPath)
     }
+    public var sharedFolderURL: URL? {
+        guard let sharedFolderPath, !sharedFolderPath.isEmpty else { return nil }
+        return URL(fileURLWithPath: sharedFolderPath, isDirectory: true)
+    }
+    public var supportsSharedFolder: Bool { backend == .apple && guest == .linux }
     public var usesHardwareAcceleration: Bool { architecture == .host }
     public var accelerationTitle: String { usesHardwareAcceleration ? "Hardware acceleration" : "CPU emulation" }
 
@@ -83,6 +91,11 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
         }
         if guest == .macOS && (host != .arm64 || architecture != .arm64 || backend != .apple) {
             throw VMError("macOS guests are supported only on Apple Silicon via Apple Virtualization.")
+        }
+        if let sharedFolderPath {
+            guard supportsSharedFolder, sharedFolderPath.hasPrefix("/") else {
+                throw VMError("Folder sharing requires native Apple Linux and an absolute folder path.")
+            }
         }
         if let media = mediaURL {
             let expected = guest == .macOS ? "ipsw" : "iso"
