@@ -1,15 +1,35 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.4.2 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.5 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
 Parallels Desktop. This source release is intended for local development on your own Mac.
 
-> **Status:** The user successfully installed Ubuntu Server, completed the dev.2
-> concurrent native Linux checklist, and reported dev.3 working on Apple Silicon.
-> Dev.4 adds an experimental Windows 11 ARM64 security profile. Its Swift source
-> has not been compiled or run in this Linux workspace; Windows compatibility,
-> firmware and actual TPM/Secure Boot results are pending.
+> **Status:** The user successfully installed Ubuntu Server, tested concurrent
+> native Linux guests, and completed a Windows 11 ARM64 installation on Build 8
+> with QEMU/HVF and the ARM64 VirtIO network driver. Guest-side TPM and Secure
+> Boot attestation, installed-system restarts and Build 9 runtime tests remain
+> pending. This source release has not been compiled in the Linux workspace.
+
+## v0.2.0-dev.5 — Display, media and recovery
+
+- QEMU Cocoa zoom-to-fit is enabled by default, with optional fullscreen at
+  startup. Requires a Cocoa-capable QEMU with zoom-to-fit (QEMU 8.2+).
+- Existing Windows ARM64 guests keep the compatibility framebuffer. After
+  staging the signed ARM64 display driver, opt in to experimental VirtIO GPU
+  and a requested resolution in the stopped VM's display settings.
+- Bounded read-only ISO 9660 EFI loader/PE inspection, with clearly labeled
+  filename fallback when content is unavailable. Refuse detected mismatches on
+  installer selection, creation, attach and launch. Unknown/multi-architecture
+  media is permitted; Installer/driver payloads are not verified.
+- In-app link and instructions for obtaining and installing the ARM64 VirtIO
+  network and display driver; convenience attachment of Downloads/virtio-win.iso.
+- Recovery panel and status for possible unmanaged processes, with explicit
+  cleanup of rechecked exited markers. Never auto-signal a process by PID.
+- Existing disks, firmware, enrolled variables and TPM files are not migrated.
+  Clipboard, Windows shared folders and audio remain future work.
+
+See [dev.5 upgrade and validation](Docs/V020_DEV5.md).
 
 ## v0.2.0-dev.4.2 — Apple Silicon TPM/HVF compatibility
 

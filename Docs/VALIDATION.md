@@ -1,3 +1,12 @@
+# v0.2.0-dev.5 validation
+
+Build 8 completed a Windows 11 ARM64 installation on the user's Mac, as reported
+by the user; previous screenshots confirmed QMP TPM initialization, and the
+network driver was required during OOBE. Guest security attestation is pending.
+Build 9 adds display/ISO/recovery regression tests in Dev5Tests.swift and a
+manual checklist in [V020_DEV5.md](V020_DEV5.md). Local checks are source/static
+checks only; no Swift compiler, Xcode or macOS HVF runtime is available here.
+
 # v0.2.0-dev.4.2 validation
 
 User provided repeated QEMU status 6 failures with HV_BAD_ARGUMENT at

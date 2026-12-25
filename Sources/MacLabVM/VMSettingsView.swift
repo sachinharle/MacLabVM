@@ -8,10 +8,19 @@ struct VMSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: VMConfiguration
     @State private var failure: String?
+    @State private var display: QEMUDisplaySettings
+    @State private var graphicsAcknowledged = false
+
 
     init(manager: VMManager, vm: VMConfiguration) {
         self.manager = manager
         _draft = State(initialValue: vm)
+        _display = State(initialValue: vm.effectiveQEMUDisplay)
+    }
+
+    private var needsGraphicsAcknowledgement: Bool {
+        draft.windowsARM != nil && display.windowsGraphics == .virtio &&
+        draft.effectiveQEMUDisplay.windowsGraphics != .virtio
     }
 
     var body: some View {
@@ -26,6 +35,30 @@ struct VMSettingsView: View {
                     LabeledContent("Disk capacity", value: "\(draft.diskGiB) GiB (unchanged)")
                     LabeledContent("Engine", value: draft.backend.title)
                     LabeledContent("Architecture", value: draft.architecture.title)
+                }
+                if draft.backend == .qemu {
+                    Section("Display") {
+                        Toggle("Scale to fit the window", isOn: $display.zoomToFit)
+                        Toggle("Start fullscreen", isOn: $display.startFullscreen)
+                        if draft.windowsARM != nil {
+                            Picker("Graphics adapter", selection: $display.windowsGraphics) {
+                                ForEach(WindowsGraphics.allCases) { Text($0.title).tag($0) }
+                            }
+                            if display.windowsGraphics == .virtio {
+                                Picker("Requested resolution", selection: $display.resolution) {
+                                    ForEach(DisplayResolution.allCases) { Text($0.title).tag($0) }
+                                }
+                                Text("Stage the signed ARM64 viogpudo driver before switching. If the screen is blank, shut down and restore Compatibility framebuffer. Resolution is a guest-dependent hint, not a guarantee.")
+                                    .font(.caption).foregroundStyle(.orange)
+                                if needsGraphicsAcknowledgement {
+                                    Toggle("I have staged the signed ARM64 display driver", isOn: $graphicsAcknowledged)
+                                }
+                            } else {
+                                Text("Recommended for installation. Scaling enlarges the image without changing guest resolution.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
                 if draft.supportsSharedFolder {
                     Section("Host directory (read-only)") {
@@ -48,11 +81,14 @@ struct VMSettingsView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if manager.updateSettings(draft) { dismiss() }
+                    var updated = draft
+                    if updated.backend == .qemu { updated.qemuDisplay = display }
+                    if manager.updateSettings(updated) { dismiss() }
                     else { failure = manager.error; manager.error = nil }
-                }.keyboardShortcut(.defaultAction).disabled(manager.isActive(draft.id))
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(manager.isActive(draft.id) || (needsGraphicsAcknowledgement && !graphicsAcknowledged))
             }
-        }.padding(24).frame(width: 580, height: 520)
+        }.padding(24).frame(width: 605, height: 600)
     }
 
     private func chooseDirectory() -> URL? {

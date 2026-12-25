@@ -10,6 +10,7 @@ enum VMActivity: String {
     case changing = "Working"
     case stopping = "Stopping"
     case unresponsive = "Unverified state"
+    case recoveryRequired = "Recovery required"
 }
 
 @MainActor

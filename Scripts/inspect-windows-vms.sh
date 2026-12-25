@@ -47,7 +47,8 @@ for file in sorted(root.glob("*/config.json")):
     print("  QEMU marker process:", "QEMU visible" if "qemu-system-" in qemu else "not detected")
     print("  TPM marker process:", "swtpm visible" if "swtpm" in helper else "not detected")
     if "qemu-system-" in qemu:
-        for flag in ("-machine virt,acpi=on", "-bios", "-device uefi-vars-sysbus",
+        for flag in ("-display cocoa,zoom-to-fit=on", "-device ramfb", "-device virtio-gpu-pci",
+                     "-machine virt,acpi=on", "-bios", "-device uefi-vars-sysbus",
                      "-tpmdev emulator", "-device tpm-tis-device",
                      "-device tpm-tis-device,tpmdev=tpm0,ppi=off"):
             print(" ", flag + ":", "YES" if flag in qemu else "NO")

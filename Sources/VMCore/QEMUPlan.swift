@@ -113,7 +113,7 @@ public struct QEMUPlan {
             "-device", "usb-tablet,bus=xhci.0",
             "-netdev", "user,id=net0",
             "-device", (!arm && !linux ? "e1000e" : "virtio-net-pci") + ",netdev=net0",
-            "-display", "cocoa", "-monitor", "none", "-qmp", "stdio",
+            "-display", c.effectiveQEMUDisplay.cocoaArgument, "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-pidfile", p.qemuPID.path
         ]
         if windows11 {
@@ -136,7 +136,8 @@ public struct QEMUPlan {
                                     "-drive", "if=pflash,format=raw,file=\(Self.escaped(p.qemuVars))"], at: 12)
         }
         if arm {
-            args += ["-device", linux ? "virtio-gpu-pci" : "ramfb"]
+            let gpu = windows11 ? c.effectiveQEMUDisplay.windowsDevice : (linux ? "virtio-gpu-pci" : "ramfb")
+            args += ["-device", gpu]
         } else {
             args += ["-vga", linux ? "virtio" : "std"]
         }

@@ -114,3 +114,28 @@ reservation outlives either child until both have exited. If TPM stops while
 QEMU is active, the manager reports an unverified state. If either child
 persists after stop, the VM stays reserved. PID checks are conservative only
 and do not replace disk/state locks or prove external process identity.
+
+## Display, media and recovery (dev.5)
+
+The optional qemuDisplay metadata is decoded as nil for earlier configurations.
+Its effective defaults preserve the previous GPU for each guest and enable host
+window scaling. VMStore.editSettings only updates metadata. For the Windows
+ARM64 profile, the opt-in graphics mode is independent of the still-mandatory
+TPM and UEFI state. Requested EDID dimensions do not attest the actual guest
+resolution. No GPU hot-plug, 3D, or guest integration is claimed.
+
+InstallerArchitecture reads at most 1 MiB per directory and a bounded volume
+descriptor range through a read-only handle. ISO9660 EFI/BOOT loader names are
+confirmed against PE machine fields. Unsupported layouts (including UDF-only
+and El Torito-only), missing evidence, and truncated content fall back to
+filename hints or unknown. A single-architecture mismatch is rejected; both
+architectures and unknown are permitted. No files are mounted or executed,
+and the probe does not validate signatures or OS payloads.
+
+QEMURecovery remains a marker-based conservative guard. The UI periodically
+snapshots inactive active-library and archived QEMU markers. The snapshot is
+never trusted for launch admission or file mutation. Recovery cleans only
+rechecked exited markers, never signals unmanaged PIDs, and keeps live/invalid
+markers blocked. Missing markers are not proof that no external emulator owns
+a disk; external manual QEMU launches remain unsupported. Explicit stop
+controls are only used for sessions directly owned by this manager.

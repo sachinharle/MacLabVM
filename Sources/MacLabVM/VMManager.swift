@@ -12,6 +12,14 @@ struct VMRunTarget {
     let name: String
 }
 
+struct VMRecoveryIssue: Identifiable, Equatable {
+    let vmID: UUID
+    let vmName: String
+    let archived: Bool
+    let marker: QEMURecovery.Marker
+    var id: String { marker.url.path }
+}
+
 @MainActor
 final class VMManager: ObservableObject {
     private struct ActiveRun {
@@ -28,6 +36,7 @@ final class VMManager: ObservableObject {
     @Published private var runs: [UUID: ActiveRun] = [:]
     @Published private var notices: [UUID: String] = [:]
     @Published var error: String?
+    @Published private(set) var recoveryIssues: [VMRecoveryIssue] = []
     private var store: VMStore?
     private var lockFD: Int32 = -1
 
@@ -50,6 +59,7 @@ final class VMManager: ObservableObject {
             archivedMachines = try store.loadArchived()
             self.store = store
             selection = machines.first?.id
+            refreshRecovery()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -66,12 +76,56 @@ final class VMManager: ObservableObject {
         .total(runs.values.map { $0.configuration })
     }
     func isActive(_ id: UUID) -> Bool { runs[id] != nil }
-    func state(of id: UUID) -> VMActivity { runs[id]?.activity ?? .stopped }
+    func state(of id: UUID) -> VMActivity {
+        if let run = runs[id] { return run.activity }
+        return recoveryIssues.contains(where: { $0.vmID == id && $0.marker.blocksLaunch }) ? .recoveryRequired : .stopped
+    }
     func message(for id: UUID) -> String? { notices[id] }
     func vmFolder(_ id: UUID) -> URL? { store?.paths(for: id).directory }
     func isInstalledMac(_ vm: VMConfiguration) -> Bool {
         guard let paths = store?.paths(for: vm.id) else { return false }
         return FileManager.default.fileExists(atPath: paths.installedMarker.path)
+    }
+
+    /// Snapshot for the UI only. All launch/mutation guards recheck current
+    /// PID liveness instead of trusting this cached, periodically refreshed list.
+    func refreshRecovery() {
+        guard let store else { return }
+        let activeIDs = Set(runs.keys)
+        let archivedIDs = Set(archivedMachines.map(\.id))
+        let issues = (machines + archivedMachines).filter { $0.backend == .qemu && !activeIDs.contains($0.id) }.flatMap { vm in
+            let archived = archivedIDs.contains(vm.id)
+            let paths = archived ? store.archivedPaths(for: vm.id) : store.paths(for: vm.id)
+            return QEMURecovery.markers(paths).map { VMRecoveryIssue(vmID: vm.id, vmName: vm.name, archived: archived, marker: $0) }
+        }
+        if issues != recoveryIssues { recoveryIssues = issues }
+    }
+
+    var canClearExitedMarkers: Bool {
+        !hasActiveVM && recoveryIssues.contains { issue in
+            issue.marker.state == .exited && !recoveryIssues.contains {
+                $0.vmID == issue.vmID && $0.marker.blocksLaunch
+            }
+        }
+    }
+
+    func clearExitedMarkers() {
+        guard !hasActiveVM else { return }
+        refreshRecovery()
+        let candidates = recoveryIssues.filter { issue in
+            issue.marker.state == .exited && !recoveryIssues.contains {
+                $0.vmID == issue.vmID && $0.marker.blocksLaunch
+            }
+        }
+        do {
+            for issue in candidates {
+                // Repeat the sibling-marker check immediately before deletion.
+                let paths = VMPaths(directory: issue.marker.url.deletingLastPathComponent())
+                guard !QEMURecovery.markers(paths).contains(where: { $0.blocksLaunch }) else { continue }
+                _ = try QEMURecovery.clearExited(issue.marker)
+            }
+        } catch { self.error = error.localizedDescription }
+        refreshRecovery()
     }
 
     private func checkUnmanagedQEMU() throws {
@@ -97,12 +151,12 @@ final class VMManager: ObservableObject {
         guard let store else { return false }
         do {
             try config.validateForCreationOrLaunch()
-            try checkMedia(config)
+            let mediaNote = try checkMedia(config)
             try store.validateSharedFolder(config)
             try store.create(config)
             machines.append(config)
             selection = config.id
-            notices[config.id] = "VM created. Start it when installation media is ready."
+            notices[config.id] = "VM created. Start it when installation media is ready." + (mediaNote.map { " " + $0 } ?? "")
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -114,10 +168,10 @@ final class VMManager: ObservableObject {
         do {
             try checkUnmanagedQEMU()
             try config.validate()
-            try checkMedia(config)
+            let mediaNote = try checkMedia(config)
             try store.save(config)
             machines[index] = config
-            notices[id] = url == nil ? "Installation media ejected." : "Installation media attached."
+            notices[id] = url == nil ? "Installation media ejected." : "Installation media attached." + (mediaNote.map { " " + $0 } ?? "")
         } catch { self.error = error.localizedDescription }
     }
 
@@ -147,7 +201,8 @@ final class VMManager: ObservableObject {
             try hostBudget.validateAdmission(draft, active: [])
             let updated = try store.editSettings(id: draft.id, name: draft.name,
                                                 cpuCount: draft.cpuCount, memoryMiB: draft.memoryMiB,
-                                                sharedFolderPath: draft.sharedFolderPath)
+                                                sharedFolderPath: draft.sharedFolderPath,
+                                                qemuDisplay: draft.qemuDisplay)
             machines[index] = updated
             notices[draft.id] = "VM settings saved. Changes take effect on the next start."
             return true
@@ -197,7 +252,8 @@ final class VMManager: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func checkMedia(_ config: VMConfiguration) throws {
+    @discardableResult
+    private func checkMedia(_ config: VMConfiguration) throws -> String? {
         for url in [config.mediaURL, config.windowsARM?.driverISOURL].compactMap({ $0 }) {
             guard FileManager.default.isReadableFile(atPath: url.path) else {
                 throw VMError("Installer or driver media is missing or unreadable. Attach a valid local file.")
@@ -205,6 +261,14 @@ final class VMManager: ObservableObject {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey])
             guard values.isRegularFile == true else { throw VMError("Installation media must be a regular file.") }
         }
+        // Driver ISOs deliberately do not participate: they contain multiple
+        // architectures and do not need a bootable EFI executable.
+        if config.guest != .macOS, let media = config.mediaURL {
+            let inspected = InstallerArchitecture.inspect(media)
+            try inspected.validate(for: config.architecture)
+            return inspected.summary
+        }
+        return nil
     }
 
     private func diskIdentity(_ url: URL) throws -> String {
@@ -375,5 +439,6 @@ final class VMManager: ObservableObject {
         runs.removeValue(forKey: id)
         notices[id] = notice ?? "Virtual machine stopped."
         if let problem { error = "\(run.configuration.name): \(problem)" }
+        refreshRecovery()
     }
 }

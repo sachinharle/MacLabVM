@@ -1,3 +1,19 @@
+# v0.2.0-dev.5 — Display, media and recovery (Build 9)
+
+- Preserve Build 8 Windows installation baseline and security profile.
+- Persist optional QEMU display settings; default to zoom-to-fit and windowed,
+  retain the RAM framebuffer for Windows ARM64.
+- Offer opt-in VirtIO GPU and requested resolution, with explicit driver staging
+  acknowledgement when switching away from compatibility graphics.
+- Inspect installer EFI executable machine headers on bounded ISO9660 reads,
+  fall back to filename hints, reject mismatched architectures and allow unknowns.
+- Provide upstream VirtIO driver link, folder/command guidance and local ISO shortcut.
+- Expose process marker recovery panel and refresh; remove only confirmed exited
+  markers after rechecking. Live and ambiguous markers block operations.
+- Updated tests, host feature probes, inspector and upgrade checklist.
+- Deferred: clipboard, shared Windows folders, audio, 3D acceleration, dynamic
+  guest resize and Retina guarantees. New code requires Mac validation.
+
 # v0.2.0-dev.4.2 — Apple Silicon TPM/HVF compatibility
 
 - Native Windows ARM64 profile explicitly disables the optional TPM PPI region,

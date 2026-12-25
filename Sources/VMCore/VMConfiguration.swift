@@ -70,18 +70,21 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
     // Optional for backward-compatible decoding of v0.1.x configuration files.
     public var sharedFolderPath: String?
     public var windowsARM: WindowsARMProfile?
+    // Missing on older configurations: default to zoom-to-fit, compatibility GPU.
+    public var qemuDisplay: QEMUDisplaySettings?
+    public var effectiveQEMUDisplay: QEMUDisplaySettings { qemuDisplay ?? QEMUDisplaySettings() }
 
     public init(id: UUID = UUID(), name: String = "Linux VM", guest: GuestOS = .linux,
                 architecture: Architecture = .host, backend: Backend = .apple,
                 cpuCount: Int = 2, memoryMiB: Int = 4096, diskGiB: Int = 32,
                 mediaPath: String? = nil, createdAt: Date = Date(), sharedFolderPath: String? = nil,
-                windowsARM: WindowsARMProfile? = nil) {
+                windowsARM: WindowsARMProfile? = nil, qemuDisplay: QEMUDisplaySettings? = nil) {
         self.id = id; self.name = name; self.guest = guest
         self.architecture = architecture; self.backend = backend
         self.cpuCount = cpuCount; self.memoryMiB = memoryMiB; self.diskGiB = diskGiB
         self.mediaPath = mediaPath; self.createdAt = createdAt
         self.sharedFolderPath = sharedFolderPath
-        self.windowsARM = windowsARM
+        self.windowsARM = windowsARM; self.qemuDisplay = qemuDisplay
     }
     public var mediaURL: URL? {
         guard let mediaPath, !mediaPath.isEmpty else { return nil }
@@ -142,6 +145,14 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
                       driver.standardizedFileURL.resolvingSymlinksInPath() != mediaURL?.standardizedFileURL.resolvingSymlinksInPath() else {
                     throw VMError("Choose a separate, local driver ISO.")
                 }
+            }
+        }
+        if let display = qemuDisplay {
+            guard backend == .qemu else {
+                throw VMError("QEMU display settings require the QEMU backend.")
+            }
+            if display.windowsGraphics == .virtio && windowsARM == nil {
+                throw VMError("Experimental Windows VirtIO GPU requires a Windows ARM64 security profile.")
             }
         }
         if let sharedFolderPath {

@@ -39,5 +39,13 @@ if grep -wq emulator <<< "$backends"; then echo "TPM emulator backend listed"
 else echo "Missing TPM emulator backend"; status=1; fi
 if grep -wq hvf <<< "$accels"; then echo "HVF listed"
 else echo "HVF unavailable"; status=1; fi
+gpu_options="$("$qemu" -device virtio-gpu-pci,help 2>&1)"
+if grep -Eq '^[[:space:]]*xres[[:space:]]*=' <<< "$gpu_options" &&
+   grep -Eq '^[[:space:]]*yres[[:space:]]*=' <<< "$gpu_options" &&
+   grep -Eq '^[[:space:]]*edid[[:space:]]*=' <<< "$gpu_options"; then
+    echo "Optional VirtIO GPU resolution properties listed (guest driver still required)"
+else
+    echo "Optional VirtIO GPU resolution properties not confirmed; use compatibility framebuffer."
+fi
 echo "Firmware (PV vars, Secure Boot, TPM2) and guest compatibility still need separate validation."
 exit "$status"

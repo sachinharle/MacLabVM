@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import VMCore
@@ -11,6 +12,8 @@ struct ControlCenter: View {
     @State private var forceTarget: VMRunTarget?
     @State private var editing: VMConfiguration?
     @State private var showArchive = false
+    @State private var showRecovery = false
+    private let recoveryTimer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
     @State private var confirmArchive = false
     @State private var confirmClone = false
     @State private var archiveTarget: VMConfiguration?
@@ -41,7 +44,7 @@ struct ControlCenter: View {
                             }
                             Spacer()
                             let state = manager.state(of: vm.id)
-                            if manager.isActive(vm.id) {
+                            if manager.isActive(vm.id) || state == .recoveryRequired {
                                 HStack(spacing: 4) {
                                     Circle().fill(stateColor(state)).frame(width: 7, height: 7)
                                     Text(state.rawValue).font(.caption2).foregroundStyle(.secondary)
@@ -59,6 +62,18 @@ struct ControlCenter: View {
                         Text("Archive")
                         Spacer()
                         Text("\(manager.archivedMachines.count)").foregroundStyle(.secondary)
+                    }.padding(.horizontal, 14).padding(.vertical, 8)
+                }.buttonStyle(.plain).disabled(!manager.isReady)
+                Divider()
+                Button {
+                    showRecovery = true
+                } label: {
+                    HStack {
+                        Image(systemName: "exclamationmark.shield")
+                        Text("Recovery")
+                        Spacer()
+                        let count = manager.recoveryIssues.filter { $0.marker.blocksLaunch }.count
+                        if count > 0 { Text("\(count)").foregroundStyle(.orange) }
                     }.padding(.horizontal, 14).padding(.vertical, 8)
                 }.buttonStyle(.plain).disabled(!manager.isReady)
                 Divider()
@@ -84,6 +99,8 @@ struct ControlCenter: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onReceive(recoveryTimer) { _ in manager.refreshRecovery() }
+        .sheet(isPresented: $showRecovery) { RecoveryView(manager: manager) }
         .sheet(isPresented: $creating) {
             CreateVMView(manager: manager)
         }
@@ -93,7 +110,7 @@ struct ControlCenter: View {
         .sheet(isPresented: $showArchive) {
             ArchiveView(manager: manager)
         }
-        .alert("MacLabVM", isPresented: Binding(get: { manager.error != nil && !creating && editing == nil && !showArchive },
+        .alert("MacLabVM", isPresented: Binding(get: { manager.error != nil && !creating && editing == nil && !showArchive && !showRecovery },
                                                 set: { if !$0 { manager.error = nil } })) {
             Button("OK") { manager.error = nil }
         } message: { Text(manager.error ?? "") }
@@ -123,7 +140,7 @@ struct ControlCenter: View {
     private func stateColor(_ state: VMActivity) -> Color {
         switch state {
         case .running: return .green
-        case .paused, .stopping, .changing, .unresponsive: return .orange
+        case .paused, .stopping, .changing, .unresponsive, .recoveryRequired: return .orange
         case .installing, .starting: return .teal
         case .stopped: return .secondary
         }
@@ -232,6 +249,9 @@ struct ControlCenter: View {
                 if let blocker {
                     Label(blocker, systemImage: "exclamationmark.circle")
                         .font(.callout).foregroundStyle(.orange)
+                    if !manager.recoveryIssues.isEmpty {
+                        Button("Review recovery…") { showRecovery = true }
+                    }
                 }
                 if active, vm.backend == .qemu {
                     Text("QEMU opens in a separate Cocoa window. QMP confirms emulator state, not guest OS readiness.")
@@ -252,6 +272,17 @@ struct ControlCenter: View {
                         info("Execution", vm.accelerationTitle)
                         Divider()
                         info("Networking", "NAT · outbound internet")
+                        if vm.backend == .qemu {
+                            Divider()
+                            info("Window scaling", vm.effectiveQEMUDisplay.zoomToFit ? "Fit to window" : "Native size")
+                            if vm.windowsARM != nil {
+                                info("Graphics", vm.effectiveQEMUDisplay.windowsGraphics.title)
+                                if vm.effectiveQEMUDisplay.windowsGraphics == .virtio {
+                                    info("Requested resolution", vm.effectiveQEMUDisplay.resolution.title)
+                                }
+                            }
+                            Button("Display settings…") { editing = vm }.disabled(active)
+                        }
                     }.padding(8)
                 } label: { Text("Virtual hardware").font(.headline) }
                 GroupBox {
@@ -304,6 +335,11 @@ struct ControlCenter: View {
                                 Button("Eject driver ISO") { manager.setDriverMedia(nil, for: vm.id) }
                                     .disabled(active || profile.driverISOURL == nil)
                             }
+                            if let suggested = WindowsDriverGuide.suggestedISO, profile.driverISOURL == nil {
+                                Button("Use Downloads/virtio-win.iso") { manager.setDriverMedia(suggested, for: vm.id) }
+                                    .disabled(active)
+                            }
+                            WindowsDriverGuide()
                             Text("Secure Boot configuration and TPM detection must be verified inside the guest. Preserve the complete VM folder and any BitLocker recovery key.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }.padding(8)

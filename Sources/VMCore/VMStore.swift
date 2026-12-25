@@ -110,12 +110,14 @@ public struct VMStore {
 
     /// Only metadata changes; disk size, guest architecture, EFI files and UUID are preserved.
     public func editSettings(id: UUID, name: String, cpuCount: Int, memoryMiB: Int,
-                             sharedFolderPath: String?, host: Architecture = .host) throws -> VMConfiguration {
+                             sharedFolderPath: String?, qemuDisplay: QEMUDisplaySettings? = nil,
+                             host: Architecture = .host) throws -> VMConfiguration {
         var configuration = try readConfiguration(paths(for: id), id: id)
         configuration.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         configuration.cpuCount = cpuCount
         configuration.memoryMiB = memoryMiB
         configuration.sharedFolderPath = sharedFolderPath
+        if let qemuDisplay { configuration.qemuDisplay = qemuDisplay }
         try configuration.validate(host: host)
         try validateSharedFolder(configuration)
         try save(configuration)

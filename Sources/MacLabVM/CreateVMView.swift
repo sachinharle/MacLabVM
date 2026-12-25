@@ -10,6 +10,7 @@ struct CreateVMView: View {
     @State private var draft = VMConfiguration()
     @State private var windowsProfile = WindowsARMProfile()
     @State private var failure: String?
+    @State private var installerNote: String?
 
     // Derive the requirement from the actual selections, not from an
     // asynchronously updated optional field on the draft.
@@ -25,6 +26,8 @@ struct CreateVMView: View {
             guard value != draft.guest else { return }
             draft.guest = value
             draft.mediaPath = nil
+            installerNote = nil
+            failure = nil
             draft.name = value.title + " VM"
             draft.windowsARM = nil
             windowsProfile = WindowsARMProfile()
@@ -46,7 +49,7 @@ struct CreateVMView: View {
         Binding(get: { draft.architecture }, set: { value in
             guard value != draft.architecture else { return }
             draft.architecture = value
-            if draft.guest != .macOS { draft.mediaPath = nil }
+            if draft.guest != .macOS { draft.mediaPath = nil; installerNote = nil; failure = nil }
             if draft.guest == .windows || value != .host { draft.backend = .qemu }
             if requiresProfile { suggestFirmwareFiles() }
             else { windowsProfile = WindowsARMProfile() }
@@ -61,7 +64,8 @@ struct CreateVMView: View {
         let vars = folder.appendingPathComponent("vars.secboot.json")
         if FileManager.default.isReadableFile(atPath: code.path),
            FileManager.default.isReadableFile(atPath: vars.path) {
-            windowsProfile = WindowsARMProfile(firmwarePath: code.path, variableTemplatePath: vars.path)
+            windowsProfile.firmwarePath = code.path
+            windowsProfile.variableTemplatePath = vars.path
         }
     }
 
@@ -87,8 +91,24 @@ struct CreateVMView: View {
                     Spacer()
                     Text(draft.mediaURL?.lastPathComponent ?? "Optional").lineLimit(1).foregroundStyle(.secondary)
                     Button("Browse…") {
-                        if let url = chooseMedia(guest: draft.guest) { draft.mediaPath = url.path }
+                        if let url = chooseMedia(guest: draft.guest) {
+                            do {
+                                if draft.guest != .macOS {
+                                    let result = InstallerArchitecture.inspect(url)
+                                    try result.validate(for: draft.architecture)
+                                    installerNote = result.summary
+                                } else { installerNote = nil }
+                                draft.mediaPath = url.path
+                                failure = nil
+                            } catch { failure = error.localizedDescription }
+                        }
                     }
+                    if draft.mediaURL != nil {
+                        Button("Remove") { draft.mediaPath = nil; installerNote = nil; failure = nil }
+                    }
+                }
+                if let installerNote {
+                    Text(installerNote).font(.caption).foregroundStyle(.secondary)
                 }
                 if requiresProfile {
                     let profile = windowsProfile
@@ -125,6 +145,10 @@ struct CreateVMView: View {
                             Button("Remove") { windowsProfile.driverISOPath = nil }
                                 .disabled(profile.driverISOURL == nil)
                         }
+                        if let suggested = WindowsDriverGuide.suggestedISO, profile.driverISOURL == nil {
+                            Button("Use Downloads/virtio-win.iso") { windowsProfile.driverISOPath = suggested.path }
+                        }
+                        WindowsDriverGuide()
                         Text("Requires swtpm and compatible firmware. Uses private persistent UEFI and TPM state. Secure Boot and Windows readiness must be confirmed in the guest.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
