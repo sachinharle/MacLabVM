@@ -60,9 +60,10 @@ Only actual process termination releases that session's reservation.
    over private inherited pipes; command IDs, errors, asynchronous events, state
    queries, startup timeouts and conservative PID-marker checks. Future: robust
    process identity/reconnect, periodic health checks, log rotation and cancellation.
-3. **Windows guest compatibility:** validated reference firmware + guest devices,
-   virtual TPM 2.0 via a separate swtpm integration, properly configured Secure Boot,
-   architecture-matched drivers, documented supported installer and licensing.
+3. **Windows guest compatibility (dev.4 source preview):** ARM64-only native
+   profile with imported PV-variable firmware and JSON enrollment, supervised
+   swtpm and secondary driver ISO. Firmware/OS/driver compatibility must be
+   validated before calling it supported; x86 Windows stays experimental.
 4. **Guest services:** guest agent with scoped authenticated communication,
    shared clipboard, explicit shared directories, dynamic resolution, sound, device
    passthrough where supported.
@@ -99,3 +100,17 @@ reserved disk in this manager. It does not protect against every external proces
 manual path changes, or orphaned QEMU. The library lock and existing QEMU locking
 remain important; the new PID marker guard can block potential orphans but does
 not identify every external owner, reconnect or kill a process.
+
+
+## Windows ARM64 profile ownership (dev.4)
+
+The optional WindowsARMProfile is persisted at VM creation. VMStore imports
+firmware into a read-only file, imports the JSON variable store for private
+writes, and creates tpm-state. The runtime uses that private copy rather
+than the original template. QEMUPlan selects either legacy pflash or the
+new PV variable firmware path. TPMSession owns a separate foreground Process,
+a unique relative Unix socket, state lock and PID/log files. A managed
+reservation outlives either child until both have exited. If TPM stops while
+QEMU is active, the manager reports an unverified state. If either child
+persists after stop, the VM stays reserved. PID checks are conservative only
+and do not replace disk/state locks or prove external process identity.

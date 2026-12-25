@@ -119,6 +119,21 @@ final class VMManager: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func setDriverMedia(_ url: URL?, for id: UUID) {
+        guard !isActive(id), let store, let index = machines.firstIndex(where: { $0.id == id }),
+              machines[index].windowsARM != nil else { return }
+        var config = machines[index]
+        config.windowsARM?.driverISOPath = url?.path
+        do {
+            try checkUnmanagedQEMU()
+            try config.validate()
+            try checkMedia(config)
+            try store.save(config)
+            machines[index] = config
+            notices[id] = url == nil ? "Driver ISO ejected." : "Read-only driver ISO attached."
+        } catch { self.error = error.localizedDescription }
+    }
+
     func updateSettings(_ draft: VMConfiguration) -> Bool {
         guard !isActive(draft.id), let store, let index = machines.firstIndex(where: { $0.id == draft.id }) else {
             error = "Fully shut down this VM before editing its settings."; return false
@@ -181,9 +196,9 @@ final class VMManager: ObservableObject {
     }
 
     private func checkMedia(_ config: VMConfiguration) throws {
-        if let url = config.mediaURL {
+        for url in [config.mediaURL, config.windowsARM?.driverISOURL].compactMap({ $0 }) {
             guard FileManager.default.isReadableFile(atPath: url.path) else {
-                throw VMError("Installation media is missing or unreadable. Attach a valid local file.")
+                throw VMError("Installer or driver media is missing or unreadable. Attach a valid local file.")
             }
             let values = try url.resourceValues(forKeys: [.isRegularFileKey])
             guard values.isRegularFile == true else { throw VMError("Installation media must be a regular file.") }
@@ -203,6 +218,10 @@ final class VMManager: ObservableObject {
     private func preflight(_ config: VMConfiguration, paths: VMPaths, store: VMStore) throws -> String {
         try checkUnmanagedQEMU()
         try hostBudget.validateAdmission(config, active: runs.values.map { $0.configuration })
+        if config.windowsARM != nil {
+            try WindowsFirmwareStore.validateExisting(paths)
+            _ = try TPMPlan.discover()
+        }
         try store.validateSharedFolder(config)
         if config.guest != .macOS || !isInstalledMac(config) { try checkMedia(config) }
         guard FileManager.default.isWritableFile(atPath: paths.disk.path) else {

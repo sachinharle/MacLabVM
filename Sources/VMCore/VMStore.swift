@@ -13,6 +13,11 @@ public struct VMPaths {
     public var qemuVars: URL { file("qemu-vars.fd") }
     public var qemuLog: URL { file("qemu.log") }
     public var qemuPID: URL { file("qemu.pid") }
+    public var windowsFirmware: URL { file("windows-firmware.fd") }
+    public var windowsVariables: URL { file("windows-uefi-vars.json") }
+    public var tpmState: URL { file("tpm-state") }
+    public var tpmPID: URL { file("swtpm.pid") }
+    public var tpmLog: URL { file("swtpm.log") }
     public var hardwareModel: URL { file("mac-hardware.bin") }
     public var machineID: URL { file("mac-machine-id.bin") }
     public var auxiliary: URL { file("mac-auxiliary.bin") }
@@ -78,6 +83,9 @@ public struct VMStore {
             let file = try FileHandle(forWritingTo: p.disk)
             defer { try? file.close() }
             try file.truncate(atOffset: UInt64(config.diskGiB) * 1_073_741_824)
+            if let profile = config.windowsARM {
+                try WindowsFirmwareStore.initialize(profile, paths: p)
+            }
             try save(config)
         } catch {
             try? fm.removeItem(at: p.directory)

@@ -2,36 +2,45 @@ import Darwin
 import Foundation
 import VMCore
 
-/// A PID marker is deliberately treated conservatively: a matching live PID
-/// is not proof it is still QEMU (PIDs can be reused). Never auto-kill/reconnect.
+/// A live PID is not proof of ownership (PIDs can be reused). Do not auto-kill
+/// or reconnect to processes based on marker files.
 enum QEMURecovery {
-    static func liveMarker(_ paths: VMPaths) throws -> Int32? {
+    static func livePID(at marker: URL) throws -> Int32? {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: paths.qemuPID.path) else { return nil }
-        let text = try String(contentsOf: paths.qemuPID, encoding: .utf8)
+        guard fm.fileExists(atPath: marker.path) else { return nil }
+        let text = try String(contentsOf: marker, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let pid = Int32(text), pid > 1 else {
-            throw VMError("Unreadable or invalid QEMU PID marker at \(paths.qemuPID.path). Inspect it manually; do not remove it while QEMU may be running.")
+            throw VMError("Invalid process marker at \(marker.path). Inspect manually; do not remove it while QEMU or swtpm may still be running.")
         }
         if kill(pid, 0) == 0 { return pid }
-        let code = errno
-        if code == ESRCH { return nil }
-        // EPERM and other unknown results are conservatively considered live.
+        if errno == ESRCH { return nil }
         return pid
+    }
+
+    static func liveMarker(_ paths: VMPaths) throws -> Int32? {
+        for marker in [paths.qemuPID, paths.tpmPID] {
+            if let pid = try livePID(at: marker) { return pid }
+        }
+        return nil
     }
 
     static func prepareLaunch(_ paths: VMPaths) throws {
         if let pid = try liveMarker(paths) {
-            throw VMError("A process with PID \(pid) may still own this VM. Inspect it before restarting.")
+            throw VMError("A QEMU or swtpm process with PID \(pid) may still own this VM. Inspect it before restarting.")
         }
-        if FileManager.default.fileExists(atPath: paths.qemuPID.path) {
-            try FileManager.default.removeItem(at: paths.qemuPID)
+        for marker in [paths.qemuPID, paths.tpmPID] where FileManager.default.fileExists(atPath: marker.path) {
+            try FileManager.default.removeItem(at: marker)
         }
     }
 
-    static func clearExitedMarker(_ paths: VMPaths, pid: Int32) {
-        guard let text = try? String(contentsOf: paths.qemuPID, encoding: .utf8),
+    static func clearExitedPID(at marker: URL, pid: Int32) {
+        guard let text = try? String(contentsOf: marker, encoding: .utf8),
               Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) == pid else { return }
-        try? FileManager.default.removeItem(at: paths.qemuPID)
+        try? FileManager.default.removeItem(at: marker)
+    }
+
+    static func clearExitedMarker(_ paths: VMPaths, pid: Int32) {
+        clearExitedPID(at: paths.qemuPID, pid: pid)
     }
 }

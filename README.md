@@ -1,15 +1,31 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.3 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.4 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
 Parallels Desktop. This source release is intended for local development on your own Mac.
 
-> **Status:** The user successfully installed Ubuntu Server and completed the
-> dev.2 concurrent native Linux checklist on Apple Silicon. The new dev.3 QEMU
-> changes are source-reviewed only; the development workspace has no Swift,
-> Xcode, QEMU or Mac hardware. Back up valuable VMs and test dev.3 with a
-> disposable guest before depending on it.
+> **Status:** The user successfully installed Ubuntu Server, completed the dev.2
+> concurrent native Linux checklist, and reported dev.3 working on Apple Silicon.
+> Dev.4 adds an experimental Windows 11 ARM64 security profile. Its Swift source
+> has not been compiled or run in this Linux workspace; Windows compatibility,
+> firmware and actual TPM/Secure Boot results are pending.
+
+## v0.2.0-dev.4 — Windows 11 ARM64 profile
+
+New Windows ARM64 VMs on Apple Silicon use QEMU/HVF with an independently
+installed swtpm TPM 2.0 helper and a compatible, user-supplied EDK2 PV-variable
+firmware build plus enrolled QEMU JSON variable template. The app imports
+these files once and preserves its private UEFI and TPM state. A separate
+read-only driver ISO can be attached or ejected while stopped. The manager
+retains capacity and disk ownership until both emulator and helper exit.
+
+This is preparation for Windows testing, not confirmed Windows 11 support.
+The stock QEMU ARM firmware is not assumed to support the required PV variables,
+Secure Boot and TPM. The app checks the JSON enrollment structure but cannot
+verify trust or firmware build flags. No security requirements are bypassed.
+Existing Linux/macOS and legacy Windows VMs retain their previous backend.
+See [dev.4 setup and validation](Docs/V020_DEV4.md).
 
 ## v0.2.0-dev.3 — Confirmed QEMU lifecycle control
 
@@ -177,7 +193,7 @@ paths and /opt/local, so Finder launches do not depend on your shell PATH.
 Unzip the source. From the extracted MacLabVM directory:
 
 ```bash
-cd MacLabVM-v0.2.0-dev.3
+cd MacLabVM-v0.2.0-dev.4
 ./Scripts/check-host.sh
 swift test
 ./Scripts/build-app.sh
@@ -263,13 +279,13 @@ Dev.3 writes qemu.pid and blocks starts if an inactive VM has a live or ambiguou
 PID marker. PID reuse is possible; older QEMU launches may not have a marker.
 Never delete a marker to bypass a genuinely running process.
 
-Windows: obtain an official architecture-appropriate ISO and valid license. The starter
-config uses NVMe virtual disk, USB input and basic graphics (RAM framebuffer on ARM); the
-Intel Windows path uses e1000e networking, ARM uses VirtIO. Guest installation and driver
-availability are unverified. Windows 11 may refuse installation because vTPM/Secure Boot
-support is missing. This is a development target, not a production Windows 11 solution.
-Do not bypass the OS's requirements. QEMU boot/firmware and driver testing, a virtual TPM
-adapter, and proper Secure Boot configuration are the Windows milestone.
+Windows: obtain official architecture-appropriate media and a valid license.
+New Windows ARM64 VMs on Apple Silicon use the dev.4 security profile, which
+requires swtpm, compatible EDK2 PV-variable firmware and an enrolled JSON template.
+The legacy Windows experiments do not have TPM/Secure Boot integration.
+The NVMe disk, RAM framebuffer, USB input and VirtIO networking are experimental;
+signed ARM64 drivers may be needed. Do not bypass Windows requirements.
+Follow [the dev.4 setup and test guide](Docs/V020_DEV4.md).
 
 ## 6. macOS virtual machines (Apple Silicon only)
 
@@ -356,7 +372,7 @@ See [Architecture](Docs/ARCHITECTURE.md) and [Validation checklist](Docs/VALIDAT
 | Black Linux display | Architecture-correct ISO, UEFI compatibility, guest graphics support |
 | VM boots installer again | Fully shut down; eject installer; boot disk |
 | Disk write error | Host free space, folder access, no other process using disk |
-| Windows 11 compatibility error | Known vTPM/Secure Boot limitation in this preview; not yet a supported installation |
+| Windows 11 compatibility error | Verify the dev.4 firmware, TPM and signed ARM64 drivers; Windows compatibility remains unverified |
 | macOS restore incompatible | Correct Apple host/OS, compatible restore file, CPU and RAM requirements |
 
 ## Upstream documentation

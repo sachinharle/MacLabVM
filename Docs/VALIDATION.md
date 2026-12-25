@@ -1,3 +1,11 @@
+# v0.2.0-dev.4 validation
+
+User reports dev.3 worked on their Apple Silicon host. New Windows security
+profile, TPM child ownership, firmware import and resource validation test
+sources are included; no Swift compiler or real VM runtime exists here.
+Follow [V020_DEV4.md](V020_DEV4.md); Windows readiness and Secure Boot are
+unverified.
+
 # v0.2.0-dev.3 validation
 
 The dev.2 concurrent VM checklist passed on the user's Apple Silicon Mac.

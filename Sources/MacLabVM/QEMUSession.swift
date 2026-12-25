@@ -11,6 +11,11 @@ final class QEMUSession: VMSession {
     private var output: Pipe?
     private var logHandle: FileHandle?
     private var client: QMPClient?
+    private var tpm: TPMSession?
+    private var tpmFailed = false
+    private var awaitingTPMExit = false
+    private var exitProblem: String?
+    private var completed = false
     private var ready = false
     private var quitting = false
     private var commandInFlight = false
@@ -24,20 +29,59 @@ final class QEMUSession: VMSession {
 
     func start() async throws -> VMActivity {
         try QEMURecovery.prepareLaunch(paths)
-        let tools = try QEMUTools.discover(for: config.architecture)
-        let plan = try QEMUPlan(config: config, paths: paths, tools: tools)
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: paths.qemuVars.path) {
-            try fm.copyItem(at: tools.firmware.variables, to: paths.qemuVars)
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.qemuVars.path)
-        } else {
-            // Do not overwrite an existing guest's NVRAM or mix flash layouts.
-            let actual = try fm.attributesOfItem(atPath: paths.qemuVars.path)[.size] as? NSNumber
-            let template = try fm.attributesOfItem(atPath: tools.firmware.variables.path)[.size] as? NSNumber
-            guard let actual, let template, actual == template else {
-                throw VMError("The selected firmware template size differs from the existing VM's UEFI variables. Preserve the existing file and select its matching firmware.")
+        do {
+            let plan: QEMUPlan
+            let fm = FileManager.default
+            if config.windowsARM != nil {
+                try WindowsFirmwareStore.validateExisting(paths)
+                let executable = try QEMUTools.discoverExecutable(for: config.architecture)
+                let helperPlan = try TPMPlan(executable: TPMPlan.discover(),
+                                             socketName: "tpm-\(UUID().uuidString).sock")
+                plan = try QEMUPlan(config: config, paths: paths, executable: executable,
+                                    tpmSocketName: helperPlan.socketName)
+                let helper = TPMSession(paths: paths, plan: helperPlan)
+                tpm = helper
+                helper.onExit = { [weak self] status in self?.tpmExited(status: status) }
+                try await helper.start()
+                guard helper.isRunning else { throw VMError("swtpm stopped before QEMU launch.") }
+            } else {
+                let tools = try QEMUTools.discover(for: config.architecture)
+                plan = try QEMUPlan(config: config, paths: paths, tools: tools)
+                if !fm.fileExists(atPath: paths.qemuVars.path) {
+                    try fm.copyItem(at: tools.firmware.variables, to: paths.qemuVars)
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.qemuVars.path)
+                } else {
+                    // Do not overwrite an existing guest's NVRAM or mix flash layouts.
+                    let actual = try fm.attributesOfItem(atPath: paths.qemuVars.path)[.size] as? NSNumber
+                    let template = try fm.attributesOfItem(atPath: tools.firmware.variables.path)[.size] as? NSNumber
+                    guard let actual, let template, actual == template else {
+                        throw VMError("The selected firmware template size differs from the existing VM's UEFI variables. Preserve the existing file and select its matching firmware.")
+                    }
+                }
             }
+            return try await launch(plan)
+        } catch {
+            if let helper = tpm {
+                if process != nil || awaitingTPMExit || completed {
+                    // QEMU's termination callback owns cleanup if it launched.
+                    statusNote = "QEMU startup failed: \(error.localizedDescription). Waiting for owned processes to exit."
+                    return .stopping
+                }
+                if !(await helper.stop()) {
+                    exitProblem = error.localizedDescription
+                    awaitingTPMExit = true
+                    completeIfExited()
+                    statusNote = "Startup failed and swtpm still owns TPM state. Force stop or inspect swtpm.log."
+                    return .unresponsive
+                }
+                tpm = nil
+            }
+            throw error
         }
+    }
+
+    private func launch(_ plan: QEMUPlan) async throws -> VMActivity {
+        let fm = FileManager.default
         if !fm.fileExists(atPath: paths.qemuLog.path) {
             guard fm.createFile(atPath: paths.qemuLog.path, contents: nil,
                                 attributes: [.posixPermissions: 0o600]) else {
@@ -84,6 +128,11 @@ final class QEMUSession: VMSession {
             let state = state(for: status)
             ready = true
             statusNote = "QMP connected; emulator run state: \(status.status). This is not a guest OS boot-ready signal."
+            if tpmFailed || (config.windowsARM != nil && tpm?.isRunning != true) {
+                statusNote = "TPM subprocess exited; emulator state is unverified. Shut down the VM."
+                return .unresponsive
+            }
+            if config.windowsARM != nil { statusNote = "TPM helper active. " + (statusNote ?? "") }
             return state
         } catch {
             let reason = "QMP startup verification failed: \(error.localizedDescription). Check qemu.log."
@@ -115,7 +164,7 @@ final class QEMUSession: VMSession {
     }
 
     private func handleEvent(_ event: String) {
-        guard ready, !quitting else { return }
+        guard ready, !quitting, !tpmFailed || event == "SHUTDOWN" else { return }
         // These run-state events report emulator state, not guest boot health.
         switch event {
         case "STOP" where !commandInFlight: publish(.paused, "QMP STOP event received.")
@@ -168,7 +217,16 @@ final class QEMUSession: VMSession {
     }
 
     func forceStop() async throws {
-        guard let child = process else { return }
+        guard let child = process else {
+            if let helper = tpm {
+                awaitingTPMExit = true
+                if await helper.stop() { completeIfExited(); return }
+                publish(.unresponsive, "swtpm has not exited. TPM state reservation retained.")
+                throw VMError("swtpm is still running. Inspect swtpm.log.")
+            }
+            completeIfExited()
+            return
+        }
         quitting = true
         // The user has already explicitly confirmed force stop. QMP quit may
         // close the pipe before replying; wait for actual process termination.
@@ -203,6 +261,40 @@ final class QEMUSession: VMSession {
         try? logHandle?.close()
         logHandle = nil
         QEMURecovery.clearExitedMarker(paths, pid: pid)
-        onExit?(status == 0 || quitting ? nil : "QEMU exited with status \(status). See qemu.log in the VM folder.")
+        exitProblem = status == 0 || quitting ? nil : "QEMU exited with status \(status). See qemu.log in the VM folder."
+        if tpmFailed && !quitting && exitProblem == nil {
+            exitProblem = "TPM helper stopped during guest execution. Inspect swtpm.log and preserve the TPM state."
+        }
+        if let helper = tpm {
+            awaitingTPMExit = true
+            publish(.stopping, "QEMU exited. Waiting for TPM state owner to exit.")
+            Task { [weak self] in
+                let exited = await helper.stop()
+                guard let self, !self.completed else { return }
+                if exited { self.completeIfExited() }
+                else {
+                    self.publish(.unresponsive, "QEMU exited but swtpm is still running; reservation retained. Inspect swtpm.log.")
+                }
+            }
+        } else { completeIfExited() }
+    }
+
+    private func tpmExited(status: Int32) {
+        if awaitingTPMExit {
+            completeIfExited()
+        } else if process?.isRunning == true {
+            tpmFailed = true
+            if !quitting {
+                publish(.unresponsive, "swtpm exited (status \(status)) while QEMU was active. Shut down or confirm force stop. Do not reset TPM state.")
+            }
+        }
+    }
+
+    private func completeIfExited() {
+        guard !completed, process == nil, tpm?.isRunning != true else { return }
+        completed = true
+        awaitingTPMExit = false
+        tpm = nil
+        onExit?(exitProblem)
     }
 }

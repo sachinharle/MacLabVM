@@ -40,6 +40,22 @@ public struct VMError: LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// Opt-in, new-VM-only Windows 11 ARM64 profile. Imported firmware and
+/// enrolled variables are copied into the VM directory; source paths are provenance.
+public struct WindowsARMProfile: Codable, Equatable {
+    public var firmwarePath: String
+    public var variableTemplatePath: String
+    public var driverISOPath: String?
+
+    public init(firmwarePath: String = "", variableTemplatePath: String = "", driverISOPath: String? = nil) {
+        self.firmwarePath = firmwarePath
+        self.variableTemplatePath = variableTemplatePath
+        self.driverISOPath = driverISOPath
+    }
+
+    public var driverISOURL: URL? { driverISOPath.map { URL(fileURLWithPath: $0) } }
+}
+
 public struct VMConfiguration: Codable, Identifiable, Equatable {
     public var id: UUID
     public var name: String
@@ -53,16 +69,19 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
     public var createdAt: Date
     // Optional for backward-compatible decoding of v0.1.x configuration files.
     public var sharedFolderPath: String?
+    public var windowsARM: WindowsARMProfile?
 
     public init(id: UUID = UUID(), name: String = "Linux VM", guest: GuestOS = .linux,
                 architecture: Architecture = .host, backend: Backend = .apple,
                 cpuCount: Int = 2, memoryMiB: Int = 4096, diskGiB: Int = 32,
-                mediaPath: String? = nil, createdAt: Date = Date(), sharedFolderPath: String? = nil) {
+                mediaPath: String? = nil, createdAt: Date = Date(), sharedFolderPath: String? = nil,
+                windowsARM: WindowsARMProfile? = nil) {
         self.id = id; self.name = name; self.guest = guest
         self.architecture = architecture; self.backend = backend
         self.cpuCount = cpuCount; self.memoryMiB = memoryMiB; self.diskGiB = diskGiB
         self.mediaPath = mediaPath; self.createdAt = createdAt
         self.sharedFolderPath = sharedFolderPath
+        self.windowsARM = windowsARM
     }
     public var mediaURL: URL? {
         guard let mediaPath, !mediaPath.isEmpty else { return nil }
@@ -91,6 +110,25 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
         }
         if guest == .macOS && (host != .arm64 || architecture != .arm64 || backend != .apple) {
             throw VMError("macOS guests are supported only on Apple Silicon via Apple Virtualization.")
+        }
+        if let profile = windowsARM {
+            guard guest == .windows, backend == .qemu, architecture == .arm64, host == .arm64 else {
+                throw VMError("The Windows 11 ARM64 profile currently requires Apple Silicon and QEMU/HVF.")
+            }
+            guard cpuCount >= 2, memoryMiB >= 4096, diskGiB >= 64 else {
+                throw VMError("Windows 11 requires at least 2 vCPUs, 4 GiB RAM and a 64 GiB disk.")
+            }
+            guard profile.firmwarePath.hasPrefix("/"), profile.variableTemplatePath.hasPrefix("/"),
+                  URL(fileURLWithPath: profile.variableTemplatePath).pathExtension.lowercased() == "json" else {
+                throw VMError("Choose compatible AArch64 PV-variable firmware and an enrolled QEMU JSON variable template.")
+            }
+            if let driver = profile.driverISOURL {
+                guard profile.driverISOPath?.hasPrefix("/") == true,
+                      driver.pathExtension.lowercased() == "iso",
+                      driver.standardizedFileURL.resolvingSymlinksInPath() != mediaURL?.standardizedFileURL.resolvingSymlinksInPath() else {
+                    throw VMError("Choose a separate, local driver ISO.")
+                }
+            }
         }
         if let sharedFolderPath {
             guard supportsSharedFolder, sharedFolderPath.hasPrefix("/") else {

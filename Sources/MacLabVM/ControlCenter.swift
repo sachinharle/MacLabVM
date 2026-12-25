@@ -285,8 +285,28 @@ struct ControlCenter: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     } label: { Text("Shared directory").font(.headline) }
                 }
-                if vm.guest == .windows {
-                    Label("Windows is experimental. Windows 11 TPM, Secure Boot and guest drivers are not fully supported.",
+                if let profile = vm.windowsARM {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 12) {
+                            info("TPM", "swtpm 2.0 · persistent")
+                            Divider()
+                            info("UEFI", "Imported PV firmware + JSON variables")
+                            Divider()
+                            Text(profile.driverISOURL?.lastPathComponent ?? "No driver ISO attached")
+                                .fontWeight(.medium)
+                            HStack {
+                                Button("Attach driver ISO…") {
+                                    if let url = chooseMedia(guest: .windows) { manager.setDriverMedia(url, for: vm.id) }
+                                }.disabled(active)
+                                Button("Eject driver ISO") { manager.setDriverMedia(nil, for: vm.id) }
+                                    .disabled(active || profile.driverISOURL == nil)
+                            }
+                            Text("Secure Boot configuration and TPM detection must be verified inside the guest. Preserve the complete VM folder and any BitLocker recovery key.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.padding(8)
+                    } label: { Text("Windows 11 security and drivers").font(.headline) }
+                } else if vm.guest == .windows {
+                    Label("Legacy Windows experiment: no TPM or protected Secure Boot variables. Use a new Windows 11 ARM64 profile on Apple Silicon.",
                           systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                 }
                 Button("Open VM folder in Finder", systemImage: "folder") {

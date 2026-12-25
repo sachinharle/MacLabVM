@@ -1,3 +1,19 @@
+# v0.2.0-dev.4 — Experimental Windows 11 ARM64 security profile
+
+- New backward-compatible Windows ARM profile restricted to native Apple Silicon.
+- Immutable per-VM imported EDK2 firmware and private persistent QEMU v2 UEFI
+  JSON store; structural checks for enrolled PK, KEK, db, dbx. Firmware flags,
+  certificate chain and actual Secure Boot enforcement remain guest tests.
+- Foreground swtpm 2.0 process, locked state directory and unique private Unix
+  socket; QEMU tpm-tis-device and uefi-vars-sysbus launch arguments.
+- Reservations retained until both processes exit. PID guards check both child
+  markers; no automatic reset or kill based on a PID file.
+- Separate read-only driver ISO attachment; minimum resource validation and
+  native profile defaults. No migration of old Windows or Linux VMs.
+- Added XCTest sources, host capability script, firmware preparation instructions,
+  and manual verification checklist. Dev.3 was reported working by the user;
+  dev.4 compilation and Windows installation remain pending.
+
 # v0.2.0-dev.3 — Confirmed QEMU lifecycle control
 
 - Replace the human monitor with private QMP pipes, bounded JSON framing,

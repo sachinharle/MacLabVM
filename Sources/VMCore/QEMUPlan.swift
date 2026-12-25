@@ -12,8 +12,8 @@ public struct QEMUTools {
     public init(executable: URL, firmware: QEMUFirmware) {
         self.executable = executable; self.firmware = firmware
     }
-    public static func discover(for architecture: Architecture,
-                                environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
+    public static func discoverExecutable(for architecture: Architecture,
+                                          environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URL {
         let fm = FileManager.default
         let prefixes = Architecture.host == .arm64 ? ["/opt/homebrew", "/usr/local"] : ["/usr/local", "/opt/homebrew"]
         let bins = prefixes.map { $0 + "/bin" } +
@@ -24,12 +24,19 @@ public struct QEMUTools {
         guard let exe = executablePaths.first(where: { fm.isExecutableFile(atPath: $0) }) else {
             throw VMError("QEMU executable not found. Run brew install qemu, or set MACLAB_QEMU_BIN to its bin directory.")
         }
+        return URL(fileURLWithPath: exe)
+    }
+
+    public static func discover(for architecture: Architecture,
+                                environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
+        let fm = FileManager.default
+        let prefixes = Architecture.host == .arm64 ? ["/opt/homebrew", "/usr/local"] : ["/usr/local", "/opt/homebrew"]
+        let executable = try discoverExecutable(for: architecture, environment: environment)
         func readableFirmware(_ url: URL) -> Bool {
             guard fm.isReadableFile(atPath: url.path),
                   let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
             return values.isRegularFile == true && (values.fileSize ?? 0) > 0
         }
-        let executable = URL(fileURLWithPath: exe)
         // Explicit firmware paths are a pair, not independent overrides.
         if environment["MACLAB_QEMU_CODE"] != nil || environment["MACLAB_QEMU_VARS"] != nil {
             guard let codePath = environment["MACLAB_QEMU_CODE"], !codePath.isEmpty,
@@ -81,18 +88,24 @@ public struct QEMUPlan {
 
     public init(config c: VMConfiguration, paths p: VMPaths, tools: QEMUTools,
                 host: Architecture = .host) throws {
+        try self.init(config: c, paths: p, executable: tools.executable,
+                      firmware: tools.firmware, tpmSocketName: nil, host: host)
+    }
+
+    public init(config c: VMConfiguration, paths p: VMPaths, executable: URL,
+                firmware: QEMUFirmware? = nil, tpmSocketName: String? = nil,
+                host: Architecture = .host) throws {
         try c.validate(host: host)
         guard c.backend == .qemu else { throw VMError("VM does not use QEMU.") }
         let native = c.architecture == host
         let arm = c.architecture == .arm64
         let linux = c.guest == .linux
+        let windows11 = c.windowsARM != nil
         var args: [String] = [
-            "-name", "MacLabVM", "-machine", arm ? "virt" : "q35",
+            "-name", "MacLabVM", "-machine", windows11 ? "virt,acpi=on" : (arm ? "virt" : "q35"),
             "-accel", native ? "hvf" : "tcg",
             "-cpu", native ? "host" : (arm ? "cortex-a72" : "max"),
             "-smp", "\(c.cpuCount)", "-m", "\(c.memoryMiB)",
-            "-drive", "if=pflash,format=raw,readonly=on,file=\(Self.escaped(tools.firmware.code))",
-            "-drive", "if=pflash,format=raw,file=\(Self.escaped(p.qemuVars))",
             "-drive", "if=none,id=osdisk,format=raw,file=\(Self.escaped(p.disk))",
             "-device", linux ? "virtio-blk-pci,drive=osdisk,bootindex=2" : "nvme,drive=osdisk,serial=MACLABVM,bootindex=2",
             "-device", "qemu-xhci,id=xhci",
@@ -103,6 +116,22 @@ public struct QEMUPlan {
             "-display", "cocoa", "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-pidfile", p.qemuPID.path
         ]
+        if windows11 {
+            guard let tpmSocketName, TPMPlan.validSocketName(tpmSocketName), firmware == nil else {
+                throw VMError("Windows 11 ARM64 must use its imported PV firmware, JSON variables and private TPM socket.")
+            }
+            args += ["-uuid", c.id.uuidString,
+                     "-bios", p.windowsFirmware.path,
+                     "-device", "uefi-vars-sysbus,jsonfile=\(Self.escaped(p.windowsVariables))",
+                     "-chardev", "socket,id=chrtpm,path=\(tpmSocketName)",
+                     "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
+                     "-device", "tpm-tis-device,tpmdev=tpm0"]
+        } else {
+            guard let firmware, tpmSocketName == nil else { throw VMError("Missing raw UEFI firmware pair.") }
+            // Keep the legacy pflash ordering unchanged.
+            args.insert(contentsOf: ["-drive", "if=pflash,format=raw,readonly=on,file=\(Self.escaped(firmware.code))",
+                                    "-drive", "if=pflash,format=raw,file=\(Self.escaped(p.qemuVars))"], at: 12)
+        }
         if arm {
             args += ["-device", linux ? "virtio-gpu-pci" : "ramfb"]
         } else {
@@ -112,7 +141,11 @@ public struct QEMUPlan {
             args += ["-drive", "if=none,id=installer,media=cdrom,format=raw,readonly=on,file=\(Self.escaped(media))",
                      "-device", "usb-storage,bus=xhci.0,drive=installer,bootindex=1"]
         }
-        self.executable = tools.executable
+        if let drivers = c.windowsARM?.driverISOURL {
+            args += ["-drive", "if=none,id=drivers,media=cdrom,format=raw,readonly=on,file=\(Self.escaped(drivers))",
+                     "-device", "usb-storage,bus=xhci.0,drive=drivers"]
+        }
+        self.executable = executable
         self.arguments = args
     }
 }

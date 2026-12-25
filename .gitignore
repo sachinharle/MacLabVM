@@ -17,3 +17,8 @@ dist/
 .env.*
 *.pem
 *.key
+windows-uefi-vars.json
+swtpm.pid
+qemu.pid
+tpm-state/
+tpm-*.sock
