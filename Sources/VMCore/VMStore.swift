@@ -12,6 +12,7 @@ public struct VMPaths {
     public var efi: URL { file("efi-vars.bin") }
     public var qemuVars: URL { file("qemu-vars.fd") }
     public var qemuLog: URL { file("qemu.log") }
+    public var qemuPID: URL { file("qemu.pid") }
     public var hardwareModel: URL { file("mac-hardware.bin") }
     public var machineID: URL { file("mac-machine-id.bin") }
     public var auxiliary: URL { file("mac-auxiliary.bin") }

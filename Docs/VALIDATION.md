@@ -1,3 +1,10 @@
+# v0.2.0-dev.3 validation
+
+The dev.2 concurrent VM checklist passed on the user's Apple Silicon Mac.
+The dev.3 QMP parser/firmware/argument tests have been added but not executed
+in this Linux development workspace. The new runtime must be compiled and
+tested on a Mac with QEMU. Follow [V020_DEV3.md](V020_DEV3.md).
+
 # v0.2.0-dev.2 validation
 
 The source iteration and new resource-budget XCTest cases require execution on

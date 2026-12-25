@@ -121,7 +121,7 @@ struct ControlCenter: View {
     private func stateColor(_ state: VMActivity) -> Color {
         switch state {
         case .running: return .green
-        case .paused, .stopping, .changing: return .orange
+        case .paused, .stopping, .changing, .unresponsive: return .orange
         case .installing, .starting: return .teal
         case .stopped: return .secondary
         }
@@ -220,7 +220,7 @@ struct ControlCenter: View {
                                 confirmForce = true
                             }
                         }
-                            .disabled(![.running, .paused].contains(state))
+                            .disabled(![.running, .paused, .unresponsive].contains(state))
                     } else {
                         Button(installationPending ? "Install macOS" : "Start", systemImage: "play.fill") { manager.start(vm) }
                             .buttonStyle(.borderedProminent).tint(.teal)
@@ -232,7 +232,7 @@ struct ControlCenter: View {
                         .font(.callout).foregroundStyle(.orange)
                 }
                 if active, vm.backend == .qemu {
-                    Text("QEMU opens in a separate Cocoa window. Status reflects monitor requests, not verified guest readiness.")
+                    Text("QEMU opens in a separate Cocoa window. QMP confirms emulator state, not guest OS readiness.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if let message = manager.message(for: vm.id) {

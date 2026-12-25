@@ -74,8 +74,19 @@ final class VMManager: ObservableObject {
         return FileManager.default.fileExists(atPath: paths.installedMarker.path)
     }
 
+    private func checkUnmanagedQEMU() throws {
+        guard let store else { throw VMError("VM library unavailable.") }
+        for vm in machines + archivedMachines where vm.backend == .qemu && !isActive(vm.id) {
+            let paths = archivedMachines.contains(where: { $0.id == vm.id }) ? store.archivedPaths(for: vm.id) : store.paths(for: vm.id)
+            if let pid = try QEMURecovery.liveMarker(paths) {
+                throw VMError("\(vm.name): a process with PID \(pid) may still own this VM. Inspect it before starting or modifying VMs.")
+            }
+        }
+    }
+
     func startBlockReason(for vm: VMConfiguration) -> String? {
         do {
+            try checkUnmanagedQEMU()
             try hostBudget.validateAdmission(vm, active: runs.values.map { $0.configuration })
             return nil
         } catch { return error.localizedDescription }
@@ -99,6 +110,7 @@ final class VMManager: ObservableObject {
         var config = machines[index]
         config.mediaPath = url?.path
         do {
+            try checkUnmanagedQEMU()
             try config.validate()
             try checkMedia(config)
             try store.save(config)
@@ -112,6 +124,7 @@ final class VMManager: ObservableObject {
             error = "Fully shut down this VM before editing its settings."; return false
         }
         do {
+            try checkUnmanagedQEMU()
             try draft.validate()
             // Check individual fit; aggregate fit is checked again when starting.
             try hostBudget.validateAdmission(draft, active: [])
@@ -130,6 +143,7 @@ final class VMManager: ObservableObject {
             error = "Fully shut down all VMs before cloning."; return
         }
         do {
+            try checkUnmanagedQEMU()
             let cloned = try store.cloneNativeLinux(id: vm.id, name: String(vm.name.prefix(94)) + " Copy")
             machines.append(cloned)
             selection = cloned.id
@@ -142,6 +156,7 @@ final class VMManager: ObservableObject {
             error = "Fully shut down all VMs before archiving."; return
         }
         do {
+            try checkUnmanagedQEMU()
             let archived = try store.archive(id: id)
             machines.removeAll { $0.id == id }
             notices.removeValue(forKey: id)
@@ -155,6 +170,7 @@ final class VMManager: ObservableObject {
             error = "Fully shut down all VMs before restoring."; return
         }
         do {
+            try checkUnmanagedQEMU()
             let restored = try store.restore(id: id)
             archivedMachines.removeAll { $0.id == id }
             machines.append(restored)
@@ -185,6 +201,7 @@ final class VMManager: ObservableObject {
     }
 
     private func preflight(_ config: VMConfiguration, paths: VMPaths, store: VMStore) throws -> String {
+        try checkUnmanagedQEMU()
         try hostBudget.validateAdmission(config, active: runs.values.map { $0.configuration })
         try store.validateSharedFolder(config)
         if config.guest != .macOS || !isInstalledMac(config) { try checkMedia(config) }
@@ -223,6 +240,15 @@ final class VMManager: ObservableObject {
         s.onExit = { [weak self] problem in
             self?.finish(id: id, generation: generation, problem: problem)
         }
+        if let qemu = s as? QEMUSession {
+            qemu.onStateChange = { [weak self] state, reason in
+                guard let self, let run = self.runs[id], run.generation == generation else { return }
+                // A STOP/RESUME event must not undo an in-progress force stop.
+                if run.activity == .stopping && [.running, .paused].contains(state) { return }
+                self.updateActivity(id: id, generation: generation, state: state)
+                self.notices[id] = reason
+            }
+        }
         Task {
             do {
                 let state = try await s.start()
@@ -230,9 +256,9 @@ final class VMManager: ObservableObject {
                 if state == .stopped {
                     finish(id: id, generation: generation, problem: nil,
                            notice: "macOS restore complete. Eject the IPSW and click Start to boot.")
-                } else {
+                } else if runs[id]?.activity == initialState {
                     updateActivity(id: id, generation: generation, state: state)
-                    notices[id] = config.backend == .qemu ? "QEMU launched. Check its separate display window." : "VM running. Open its display window."
+                    notices[id] = (s as? QEMUSession)?.statusNote ?? "VM running. Open its display window."
                 }
             } catch {
                 finish(id: id, generation: generation, problem: error.localizedDescription)
@@ -249,11 +275,15 @@ final class VMManager: ObservableObject {
                 if old == .running { try await run.session.pause() } else { try await run.session.resume() }
                 guard runs[id]?.generation == run.generation else { return }
                 let next: VMActivity = old == .running ? .paused : .running
-                updateActivity(id: id, generation: run.generation, state: next)
-                notices[id] = run.configuration.backend == .qemu ? "QEMU monitor command sent; guest state is not independently verified." : next.rawValue
+                if runs[id]?.activity == .changing {
+                    updateActivity(id: id, generation: run.generation, state: next)
+                    notices[id] = (run.session as? QEMUSession)?.statusNote ?? next.rawValue
+                }
             } catch {
                 guard runs[id]?.generation == run.generation else { return }
-                updateActivity(id: id, generation: run.generation, state: old)
+                if runs[id]?.activity == .changing {
+                    updateActivity(id: id, generation: run.generation, state: old)
+                }
                 self.error = "\(run.configuration.name): \(error.localizedDescription)"
             }
         }
@@ -261,20 +291,33 @@ final class VMManager: ObservableObject {
 
     func shutdown(_ id: UUID) {
         guard let run = runs[id], run.activity == .running else { return }
-        do {
-            try run.session.shutdown()
-            notices[id] = "Shutdown requested. Wait for the guest to stop; some guests ignore this request."
-        } catch { self.error = "\(run.configuration.name): \(error.localizedDescription)" }
+        updateActivity(id: id, generation: run.generation, state: .changing)
+        Task {
+            do {
+                try await run.session.shutdown()
+                guard runs[id]?.generation == run.generation, runs[id]?.activity == .changing else { return }
+                updateActivity(id: id, generation: run.generation, state: .running)
+                notices[id] = run.configuration.backend == .qemu
+                    ? "QMP accepted the shutdown request; waiting for the guest to stop."
+                    : "Shutdown requested. Wait for the guest to stop; some guests ignore this request."
+            } catch {
+                guard runs[id]?.generation == run.generation else { return }
+                if runs[id]?.activity == .changing {
+                    updateActivity(id: id, generation: run.generation, state: .running)
+                }
+                self.error = "\(run.configuration.name): \(error.localizedDescription)"
+            }
+        }
     }
 
     func forceStopTarget(for id: UUID) -> VMRunTarget? {
-        guard let run = runs[id], run.activity == .running || run.activity == .paused else { return nil }
+        guard let run = runs[id], [.running, .paused, .unresponsive].contains(run.activity) else { return nil }
         return VMRunTarget(id: id, generation: run.generation, name: run.configuration.name)
     }
 
     func forceStop(_ target: VMRunTarget) {
         guard let run = runs[target.id], run.generation == target.generation,
-              run.activity == .running || run.activity == .paused else {
+              [.running, .paused, .unresponsive].contains(run.activity) else {
             error = "The confirmed VM session is no longer eligible for force stop. No other session was affected."
             return
         }
@@ -287,7 +330,9 @@ final class VMManager: ObservableObject {
                 // matching exit callback, never merely on sending the command.
             } catch {
                 guard runs[target.id]?.generation == target.generation else { return }
-                updateActivity(id: target.id, generation: target.generation, state: old)
+                if runs[target.id]?.activity == .stopping {
+                    updateActivity(id: target.id, generation: target.generation, state: old)
+                }
                 self.error = "\(target.name): \(error.localizedDescription)"
             }
         }
@@ -303,6 +348,7 @@ final class VMManager: ObservableObject {
 
     private func finish(id: UUID, generation: UUID, problem: String?, notice: String? = nil) {
         guard let run = runs[id], run.generation == generation else { return }
+        (run.session as? QEMUSession)?.onStateChange = nil
         run.session.onExit = nil
         runs.removeValue(forKey: id)
         notices[id] = notice ?? "Virtual machine stopped."

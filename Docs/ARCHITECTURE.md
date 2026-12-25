@@ -14,18 +14,18 @@
       AppleSession   QEMUSession
           |             |
       Apple VZ        Process (external QEMU)
-      VM view         Cocoa frontend + stdin monitor
+      VM view         Cocoa frontend + private QMP
           |             |
       native guest    HVF or TCG guest
 ```
 
 Each VM keeps a UUID directory and separate disk and identity/EFI files. VMManager
-owns a UUID-keyed set of sessions in v0.2.0-dev.2. It checks host CPU and memory, media availability,
+owns a UUID-keyed set of sessions since v0.2.0-dev.2. It checks host CPU and memory, media availability,
 backend compatibility and disk access before launch. The manager lock prevents two
-normal app processes using the same library. It does not replace robust per-disk locks
-or orphan-process detection. VZ calls execute on the main actor and use async APIs.
+normal app processes using the same library. Dev.3 adds conservative QEMU PID-marker
+checks but does not replace robust external per-disk locks. VZ calls execute on the main actor and use async APIs.
 QEMU uses Foundation Process with a fixed executable and argument array; commands
-are sent over a private stdin pipe. No host shell command is constructed from VM names
+and replies are exchanged as QMP JSON over private stdin/stdout pipes. stderr is logged. No host shell command is constructed from VM names
 or media paths. On QEMU exit the termination handler closes handles and clears state.
 
 ## Lifecycle
@@ -34,8 +34,11 @@ Stopped → Starting → Running ↔ Paused → Stopping → Stopped.
 Mac restore: Stopped → Installing → Stopped; next Start boots installed system.
 Normal shutdown requests guest cooperation and waits for its exit callback.
 Force stop discards guest execution state and may cause data loss. During installation,
-the manager prevents manual stop or normal quit. QEMU monitor commands currently lack
-acknowledgments, so lifecycle state is an optimistic representation of host requests.
+the manager prevents manual stop or normal quit. QMP commands are identified by UUID,
+have response timeouts and negotiate capabilities before query-status. Pause/resume
+require a follow-up query-status; failed verification retains run ownership and
+reports an unverified state. A shutdown request is not a successful guest shutdown.
+Only actual process termination releases that session's reservation.
 
 ## Design decisions
 
@@ -53,9 +56,10 @@ acknowledgments, so lifecycle state is an optimistic representation of host requ
 
 1. **Compile and baseline boot on both Mac architectures.** Fix any SDK differences.
    Native Linux install → shutdown → eject → reboot. Confirm QEMU Linux HVF and TCG.
-2. **Robust QEMU control:** QMP JSON protocol over private Unix socket; command IDs,
-   errors, asynchronous STOP/RESUME/SHUTDOWN events, state reconciliation, startup
-   timeout, watchdog and orphan-process detection. Add log rotation and cancellation.
+2. **Robust QEMU control (dev.3 implemented; runtime validation pending):** QMP JSON
+   over private inherited pipes; command IDs, errors, asynchronous events, state
+   queries, startup timeouts and conservative PID-marker checks. Future: robust
+   process identity/reconnect, periodic health checks, log rotation and cancellation.
 3. **Windows guest compatibility:** validated reference firmware + guest devices,
    virtual TPM 2.0 via a separate swtpm integration, properly configured Secure Boot,
    architecture-matched drivers, documented supported installer and licensing.
@@ -75,7 +79,7 @@ and QEMU/HVF throughput, latency, RAM overhead, disk I/O and graphics. TCG is
 intended for compatibility rather than production numerical simulations.
 
 
-## Current runtime ownership (v0.2.0-dev.2)
+## Current runtime ownership (v0.2.0-dev.3)
 
 VMManager stores one ActiveRun per VM UUID, including the exact configuration
 snapshot, disk file identity, unique run generation and backend session. The
@@ -83,7 +87,8 @@ main actor evaluates VMResourceBudget and installs the reservation before an
 async start can yield. Every lifecycle or exit callback must match the VM UUID
 and generation. The dictionary is the single authoritative source of active
 capacity; it is not mirrored into a separate counter. Session notices are
-indexed by UUID. No persistent runtime ownership is written into the VM files.
+indexed by UUID. QEMU writes a process PID marker; no runtime session or QMP
+connection is automatically restored.
 
 The same generation is captured for the destructive force-stop confirmation.
 The user may switch VM selection or windows while the confirmation is open; an
@@ -92,4 +97,5 @@ expired target is rejected rather than using the currently selected VM.
 The disk device/inode identity check protects against aliases to an already
 reserved disk in this manager. It does not protect against every external process,
 manual path changes, or orphaned QEMU. The library lock and existing QEMU locking
-remain important; QMP/orphan recovery is next.
+remain important; the new PID marker guard can block potential orphans but does
+not identify every external owner, reconnect or kill a process.

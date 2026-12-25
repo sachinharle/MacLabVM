@@ -183,7 +183,7 @@ final class AppleSession: NSObject, VMSession, VZVirtualMachineDelegate {
         guard let vm, vm.canResume else { throw VMError("VM cannot be resumed in its current state.") }
         try await vm.resume()
     }
-    func shutdown() throws {
+    func shutdown() async throws {
         guard let vm, vm.canRequestStop else { throw VMError("Guest cannot receive a shutdown request in its current state.") }
         try vm.requestStop()
     }

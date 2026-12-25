@@ -46,7 +46,7 @@ public struct VMResourceBudget: Equatable {
                                     memoryMiB: max(0, guestMemoryLimitMiB - allocated.memoryMiB))
     }
 
-    /// QEMU monitor state is not yet confirmed by QMP. macOS guests/restores
+    /// QEMU remains exclusive even with confirmed emulator state. macOS guests/restores
     /// also remain exclusive. Concurrent execution is deliberately restricted
     /// to Apple-native Linux guests in this preview.
     public func validateAdmission(_ candidate: VMConfiguration,

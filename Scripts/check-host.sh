@@ -28,6 +28,6 @@ echo "QEMU firmware candidates:"
 for directory in "${MACLAB_QEMU_SHARE:-/nonexistent}" /opt/homebrew/share/qemu /opt/homebrew/opt/qemu/share/qemu /usr/local/share/qemu /usr/local/opt/qemu/share/qemu /opt/local/share/qemu; do
     if [[ -d "$directory" ]]; then
         printf '%s\n' "$directory"
-        find "$directory/" -maxdepth 1 -name 'edk2*.fd' -print 2>/dev/null
+        find "$directory/" -maxdepth 1 \( -name 'edk2*.fd' -o -name 'OVMF*.fd' -o -name 'AAVMF*.fd' \) -print 2>/dev/null
     fi
 done

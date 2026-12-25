@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import VMCore
 
@@ -7,20 +8,35 @@ final class QEMUSession: VMSession {
     private let paths: VMPaths
     private var process: Process?
     private var input: Pipe?
+    private var output: Pipe?
     private var logHandle: FileHandle?
+    private var client: QMPClient?
+    private var ready = false
+    private var quitting = false
+    private var commandInFlight = false
+    private(set) var statusNote: String?
     var onExit: ((String?) -> Void)?
+    var onStateChange: ((VMActivity, String) -> Void)?
 
     init(config: VMConfiguration, paths: VMPaths) {
         self.config = config; self.paths = paths
     }
 
     func start() async throws -> VMActivity {
+        try QEMURecovery.prepareLaunch(paths)
         let tools = try QEMUTools.discover(for: config.architecture)
         let plan = try QEMUPlan(config: config, paths: paths, tools: tools)
         let fm = FileManager.default
         if !fm.fileExists(atPath: paths.qemuVars.path) {
             try fm.copyItem(at: tools.firmware.variables, to: paths.qemuVars)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.qemuVars.path)
+        } else {
+            // Do not overwrite an existing guest's NVRAM or mix flash layouts.
+            let actual = try fm.attributesOfItem(atPath: paths.qemuVars.path)[.size] as? NSNumber
+            let template = try fm.attributesOfItem(atPath: tools.firmware.variables.path)[.size] as? NSNumber
+            guard let actual, let template, actual == template else {
+                throw VMError("The selected firmware template size differs from the existing VM's UEFI variables. Preserve the existing file and select its matching firmware.")
+            }
         }
         if !fm.fileExists(atPath: paths.qemuLog.path) {
             guard fm.createFile(atPath: paths.qemuLog.path, contents: nil,
@@ -30,47 +46,163 @@ final class QEMUSession: VMSession {
         }
         let log = try FileHandle(forWritingTo: paths.qemuLog)
         try log.seekToEnd()
-        try log.write(contentsOf: Data("\n--- QEMU launch \(Date()) ---\n".utf8))
-        let pipe = Pipe()
+        try log.write(contentsOf: Data("\n--- QEMU QMP launch \(Date()) ---\n".utf8))
+        let input = Pipe()
+        let output = Pipe()
+        // A QEMU exit can race a monitor write; prevent SIGPIPE terminating the manager.
+        guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            try? log.close()
+            throw VMError("Could not configure safe QMP pipe writes.")
+        }
+        let qmp = QMPClient(input: input.fileHandleForWriting, output: output.fileHandleForReading)
         let child = Process()
         child.executableURL = plan.executable
         child.arguments = plan.arguments
         child.currentDirectoryURL = paths.directory
-        child.standardInput = pipe
-        child.standardOutput = log
+        child.standardInput = input
+        child.standardOutput = output
         child.standardError = log
         child.terminationHandler = { [weak self] completed in
             let status = completed.terminationStatus
-            Task { @MainActor in self?.finished(status: status) }
+            let pid = completed.processIdentifier
+            Task { @MainActor in self?.finished(status: status, pid: pid) }
         }
-        process = child; input = pipe; logHandle = log
+        process = child; self.input = input; self.output = output; logHandle = log; client = qmp
+        qmp.onEvent = { [weak self] event in self?.handleEvent(event) }
+        qmp.onDisconnect = { [weak self] reason in self?.monitorLost(reason) }
         do { try child.run() }
         catch {
-            process = nil; input = nil; logHandle = nil
+            process = nil; client = nil; self.input = nil; self.output = nil; logHandle = nil
+            qmp.close()
             try? log.close()
             throw error
         }
-        return .running // QEMU has launched; this is not a guest boot-ready signal.
+        qmp.beginReading()
+        do {
+            try await qmp.handshake()
+            let status = try await qmp.queryStatus()
+            let state = state(for: status)
+            ready = true
+            statusNote = "QMP connected; emulator run state: \(status.status). This is not a guest OS boot-ready signal."
+            return state
+        } catch {
+            let reason = "QMP startup verification failed: \(error.localizedDescription). Check qemu.log."
+            // Once a process is launched, never release its reservation just
+            // because the handshake is broken. A live process still owns disk.
+            if child.isRunning {
+                statusNote = reason + " QEMU may still be running. Force stop only if necessary."
+                return .unresponsive
+            }
+            throw VMError(reason)
+        }
     }
 
-    private func send(_ command: String) throws {
-        guard let process, process.isRunning, let input else { throw VMError("QEMU is no longer running.") }
-        // Commands are constants controlled by this class, never user input.
-        try input.fileHandleForWriting.write(contentsOf: Data((command + "\n").utf8))
+    private func state(for status: QMPStatus) -> VMActivity {
+        if status.running && status.status == "running" { return .running }
+        if !status.running && ["paused", "prelaunch"].contains(status.status) { return .paused }
+        if status.status == "shutdown" { return .stopping }
+        return .unresponsive
     }
-    func pause() async throws { try send("stop") }
-    func resume() async throws { try send("cont") }
-    func shutdown() throws { try send("system_powerdown") }
-    func forceStop() async throws { try send("quit") }
-    func showDisplay() {} // QEMU owns its own Cocoa window in this release.
 
-    private func finished(status: Int32) {
+    private func publish(_ activity: VMActivity, _ reason: String) {
+        statusNote = reason
+        onStateChange?(activity, reason)
+    }
+
+    private func monitorLost(_ reason: String) {
+        guard process?.isRunning == true, ready, !quitting else { return }
+        publish(.unresponsive, "QMP disconnected: \(reason) The QEMU process may still own the VM.")
+    }
+
+    private func handleEvent(_ event: String) {
+        guard ready, !quitting else { return }
+        // These run-state events report emulator state, not guest boot health.
+        switch event {
+        case "STOP" where !commandInFlight: publish(.paused, "QMP STOP event received.")
+        case "RESUME" where !commandInFlight: publish(.running, "QMP RESUME event received.")
+        case "SHUTDOWN":
+            let note = "QMP SHUTDOWN received. Waiting for QEMU process exit."
+            publish(.stopping, note)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, self.process?.isRunning == true, !self.quitting,
+                      self.statusNote == note else { return }
+                self.publish(.unresponsive, "QEMU reported shutdown but has not exited. Reservation retained; inspect the guest or confirm force stop.")
+            }
+        case "GUEST_PANICKED", "BLOCK_IO_ERROR", "WATCHDOG":
+            publish(.unresponsive, "QMP event: \(event). Inspect qemu.log and the guest console.")
+        default: break
+        }
+    }
+
+    private func commandAndVerify(_ command: String, expected: VMActivity) async throws {
+        guard let client, process?.isRunning == true else { throw VMError("QEMU is not running.") }
+        commandInFlight = true
+        defer { commandInFlight = false }
+        let status: QMPStatus
+        do {
+            _ = try await client.execute(command)
+            status = try await client.queryStatus()
+        } catch {
+            publish(.unresponsive, "QMP could not confirm \(command): \(error.localizedDescription)")
+            throw error
+        }
+        let actual = state(for: status)
+        if actual != expected {
+            publish(actual, "QMP reports \(status.status), not the requested state.")
+            throw VMError("QEMU did not reach the requested state; query-status returned \(status.status).")
+        }
+        statusNote = "QMP confirmed \(status.status)."
+    }
+
+    func pause() async throws { try await commandAndVerify("stop", expected: .paused) }
+    func resume() async throws { try await commandAndVerify("cont", expected: .running) }
+
+    func shutdown() async throws {
+        guard let client, process?.isRunning == true else { throw VMError("QEMU is not running.") }
+        do { _ = try await client.execute("system_powerdown") }
+        catch {
+            publish(.unresponsive, "QMP powerdown request was not confirmed: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    func forceStop() async throws {
+        guard let child = process else { return }
+        quitting = true
+        // The user has already explicitly confirmed force stop. QMP quit may
+        // close the pipe before replying; wait for actual process termination.
+        if let client, child.isRunning {
+            _ = try? await client.execute("quit", timeoutSeconds: 2)
+        }
+        for _ in 0..<30 {
+            if !child.isRunning { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if child.isRunning { child.terminate() }
+        for _ in 0..<30 {
+            if !child.isRunning { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        quitting = false
+        publish(.unresponsive, "QEMU did not exit after quit/SIGTERM. Reservation retained; inspect the process and log.")
+        throw VMError("QEMU is still running. No resource or disk reservation was released.")
+    }
+
+    func showDisplay() {} // QEMU owns its Cocoa window.
+
+    private func finished(status: Int32, pid: Int32) {
         guard process != nil else { return }
         process = nil
+        ready = false
+        client?.close()
+        client = nil
         try? input?.fileHandleForWriting.close()
-        input = nil
+        try? output?.fileHandleForReading.close()
+        input = nil; output = nil
         try? logHandle?.close()
         logHandle = nil
-        onExit?(status == 0 ? nil : "QEMU exited with status \(status). See qemu.log in the VM folder.")
+        QEMURecovery.clearExitedMarker(paths, pid: pid)
+        onExit?(status == 0 || quitting ? nil : "QEMU exited with status \(status). See qemu.log in the VM folder.")
     }
 }

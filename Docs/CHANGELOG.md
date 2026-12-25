@@ -1,3 +1,17 @@
+# v0.2.0-dev.3 — Confirmed QEMU lifecycle control
+
+- Replace the human monitor with private QMP pipes, bounded JSON framing,
+  unique request IDs, protocol negotiation and request timeouts.
+- Confirm QEMU run/pause state with query-status; handle lifecycle events.
+- Report Unverified state and retain reservation if monitor verification fails.
+- Request graceful powerdown and wait for actual exit; explicit force stop uses
+  QMP quit, then SIGTERM if needed, without claiming a still-live child stopped.
+- Add conservative PID-marker guards, additional raw UEFI filename pairs and
+  explicit paired overrides; reject existing variable-store size mismatches.
+- Add QMP codec and firmware/argument regression tests. No migrations.
+- The user's dev.2 concurrent VM checklist passed on their Mac. Dev.3 Mac
+  compilation and QEMU runtime tests remain pending.
+
 # v0.2.0-dev.2 — Native Linux multi-VM scheduler
 
 - Replaced single session ownership with a per-VM runtime map keyed by UUID.

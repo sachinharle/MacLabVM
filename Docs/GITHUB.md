@@ -8,7 +8,7 @@ project. The bundle contains source code and Git history only.
 
 ```bash
 cd ~/Developments
-git clone -b main ~/Downloads/MacLabVM-v0.2.0-dev.2.bundle MacLabVM-git
+git clone -b main ~/Downloads/MacLabVM-v0.2.0-dev.3.bundle MacLabVM-git
 cd MacLabVM-git
 git branch development/v0.2.0 origin/development/v0.2.0
 git remote set-url origin https://github.com/sachinharle/MacLabVM.git
@@ -39,13 +39,13 @@ VMs are stored under Application Support, outside the Git repository. Never add
 VM disks, installation media, guest OS data, logs, or credentials to Git.
 
 
-For an existing working clone of the GitHub repository with the dev.1 commit:
+For an existing working clone of the GitHub repository with the dev.2 commit:
 
 ```bash
 git switch development/v0.2.0
 git status --short
 git pull --ff-only
-git fetch ~/Downloads/MacLabVM-v0.2.0-dev.2.bundle   refs/heads/development/v0.2.0:refs/remotes/maclabvm-preview/development/v0.2.0
+git fetch ~/Downloads/MacLabVM-v0.2.0-dev.3.bundle   refs/heads/development/v0.2.0:refs/remotes/maclabvm-preview/development/v0.2.0
 git merge --ff-only maclabvm-preview/development/v0.2.0
 swift test && ./Scripts/build-app.sh
 git push origin development/v0.2.0

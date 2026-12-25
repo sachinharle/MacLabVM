@@ -68,6 +68,11 @@ final class VMCoreTests: XCTestCase {
         XCTAssertTrue(args.contains(where: { $0.contains("path,, with spaces.iso") }))
         XCTAssertTrue(args.contains(where: { $0.contains("file=/tmp/test VM/disk.raw") }))
         XCTAssertTrue(args.contains("stdio"))
+        XCTAssertTrue(args.contains("-qmp"))
+        XCTAssertTrue(args.contains("-pidfile"))
+        XCTAssertTrue(args.contains("/tmp/test VM/qemu.pid"))
+        let monitorIndex = try XCTUnwrap(args.firstIndex(of: "-monitor"))
+        XCTAssertEqual(args[monitorIndex + 1], "none")
     }
 
     func testFirmwareDiscoveryModernAndHistoricalARMNames() throws {
@@ -81,15 +86,23 @@ final class VMCoreTests: XCTestCase {
         let code = folder.appendingPathComponent("edk2-aarch64-code.fd")
         let modern = folder.appendingPathComponent("edk2-aarch64-vars.fd")
         let historical = folder.appendingPathComponent("edk2-arm-vars.fd")
-        try Data().write(to: code)
-        try Data().write(to: modern)
-        try Data().write(to: historical)
+        try Data([0]).write(to: code)
+        try Data([0]).write(to: modern)
+        try Data([0]).write(to: historical)
         let environment = ["MACLAB_QEMU_BIN": folder.path, "MACLAB_QEMU_SHARE": folder.path, "PATH": ""]
         let newTools = try QEMUTools.discover(for: .arm64, environment: environment)
         XCTAssertEqual(newTools.firmware.variables.lastPathComponent, modern.lastPathComponent)
         try fm.removeItem(at: modern)
         let oldTools = try QEMUTools.discover(for: .arm64, environment: environment)
         XCTAssertEqual(oldTools.firmware.variables.lastPathComponent, historical.lastPathComponent)
+        var custom = environment
+        custom["MACLAB_QEMU_CODE"] = code.path
+        XCTAssertThrowsError(try QEMUTools.discover(for: .arm64, environment: custom))
+        custom["MACLAB_QEMU_VARS"] = historical.path
+        let explicit = try QEMUTools.discover(for: .arm64, environment: custom)
+        XCTAssertEqual(explicit.firmware.variables, historical)
+        custom["MACLAB_QEMU_VARS"] = code.path
+        XCTAssertThrowsError(try QEMUTools.discover(for: .arm64, environment: custom))
     }
 
     func testLegacyConfigWithoutSharedFolderDecodes() throws {

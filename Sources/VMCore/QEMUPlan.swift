@@ -24,28 +24,49 @@ public struct QEMUTools {
         guard let exe = executablePaths.first(where: { fm.isExecutableFile(atPath: $0) }) else {
             throw VMError("QEMU executable not found. Run brew install qemu, or set MACLAB_QEMU_BIN to its bin directory.")
         }
+        func readableFirmware(_ url: URL) -> Bool {
+            guard fm.isReadableFile(atPath: url.path),
+                  let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+            return values.isRegularFile == true && (values.fileSize ?? 0) > 0
+        }
+        let executable = URL(fileURLWithPath: exe)
+        // Explicit firmware paths are a pair, not independent overrides.
+        if environment["MACLAB_QEMU_CODE"] != nil || environment["MACLAB_QEMU_VARS"] != nil {
+            guard let codePath = environment["MACLAB_QEMU_CODE"], !codePath.isEmpty,
+                  let varsPath = environment["MACLAB_QEMU_VARS"], !varsPath.isEmpty else {
+                throw VMError("Set both MACLAB_QEMU_CODE and MACLAB_QEMU_VARS to matched raw firmware files.")
+            }
+            let code = URL(fileURLWithPath: codePath)
+            let vars = URL(fileURLWithPath: varsPath)
+            guard code.resolvingSymlinksInPath() != vars.resolvingSymlinksInPath(),
+                  readableFirmware(code), readableFirmware(vars) else {
+                throw VMError("Explicit QEMU firmware must be two distinct readable, nonempty raw files.")
+            }
+            return Self(executable: executable, firmware: QEMUFirmware(code: code, variables: vars))
+        }
         let firmwareDirs = (environment["MACLAB_QEMU_SHARE"].map { [$0] } ?? []) +
             prefixes.flatMap { [$0 + "/share/qemu", $0 + "/opt/qemu/share/qemu"] } +
             ["/opt/local/share/qemu"]
-        let codeName = architecture == .arm64 ? "edk2-aarch64-code.fd" : "edk2-x86_64-code.fd"
-        // Newer QEMU distributions use architecture-specific template names;
-        // older distributions may use the historical ARM/i386 names.
-        let varsNames = architecture == .arm64
-            ? ["edk2-aarch64-vars.fd", "edk2-arm-vars.fd"]
-            : ["edk2-x86_64-vars.fd", "edk2-i386-vars.fd"]
+        // Search matching filename pairs within a single distribution directory.
+        let pairs: [(String, String)] = architecture == .arm64
+            ? [("edk2-aarch64-code.fd", "edk2-aarch64-vars.fd"),
+               ("edk2-aarch64-code.fd", "edk2-arm-vars.fd"),
+               ("AAVMF_CODE.fd", "AAVMF_VARS.fd")]
+            : [("edk2-x86_64-code.fd", "edk2-x86_64-vars.fd"),
+               ("edk2-x86_64-code.fd", "edk2-i386-vars.fd"),
+               ("OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"),
+               ("OVMF_CODE.fd", "OVMF_VARS.fd")]
         for directory in firmwareDirs {
             let folder = URL(fileURLWithPath: directory, isDirectory: true)
-            let code = folder.appendingPathComponent(codeName)
-            guard fm.isReadableFile(atPath: code.path) else { continue }
-            for name in varsNames {
-                let vars = folder.appendingPathComponent(name)
-                if fm.isReadableFile(atPath: vars.path) {
-                    return Self(executable: URL(fileURLWithPath: exe),
-                                firmware: QEMUFirmware(code: code, variables: vars))
+            for (codeName, varsName) in pairs {
+                let code = folder.appendingPathComponent(codeName)
+                let vars = folder.appendingPathComponent(varsName)
+                if readableFirmware(code), readableFirmware(vars) {
+                    return Self(executable: executable, firmware: QEMUFirmware(code: code, variables: vars))
                 }
             }
         }
-        throw VMError("No matching raw UEFI firmware pair for \(architecture.title): \(codeName) plus one of \(varsNames.joined(separator: ", ")). Set MACLAB_QEMU_SHARE to a directory containing a compatible pair from the same firmware distribution. Do not substitute another CPU architecture's variable store.")
+        throw VMError("No matching raw UEFI firmware pair for \(architecture.title). Set MACLAB_QEMU_SHARE to a directory containing a compatible pair, or set MACLAB_QEMU_CODE and MACLAB_QEMU_VARS together. Do not substitute another CPU architecture's variable store.")
     }
 }
 
@@ -79,7 +100,8 @@ public struct QEMUPlan {
             "-device", "usb-tablet,bus=xhci.0",
             "-netdev", "user,id=net0",
             "-device", (!arm && !linux ? "e1000e" : "virtio-net-pci") + ",netdev=net0",
-            "-display", "cocoa", "-monitor", "stdio", "-serial", "none"
+            "-display", "cocoa", "-monitor", "none", "-qmp", "stdio",
+            "-serial", "none", "-pidfile", p.qemuPID.path
         ]
         if arm {
             args += ["-device", linux ? "virtio-gpu-pci" : "ramfb"]

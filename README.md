@@ -1,15 +1,31 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.2 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.3 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
 Parallels Desktop. This source release is intended for local development on your own Mac.
 
-> **Status:** The source, configuration model, UI, VM backends, build scripts, and unit-test
-> sources are included. The development workspace was Linux and did not have Swift, Xcode,
-> QEMU, macOS, or Mac hardware. No macOS build or actual guest boot has been verified.
-> Start with a disposable Linux VM and report your first build/boot output before relying
-> on it for real workloads.
+> **Status:** The user successfully installed Ubuntu Server and completed the
+> dev.2 concurrent native Linux checklist on Apple Silicon. The new dev.3 QEMU
+> changes are source-reviewed only; the development workspace has no Swift,
+> Xcode, QEMU or Mac hardware. Back up valuable VMs and test dev.3 with a
+> disposable guest before depending on it.
+
+## v0.2.0-dev.3 — Confirmed QEMU lifecycle control
+
+- Private QEMU Machine Protocol (QMP) over stdin/stdout; no network listener.
+- Start negotiates capabilities and queries actual emulator run state.
+- Pause/resume use acknowledged commands followed by a state query; shutdown
+  remains a guest request until the process actually exits.
+- Failed verification is reported as **Unverified state**; a live process keeps
+  its resource and disk reservation. Force stop requires explicit confirmation.
+- A QEMU PID marker detects possible unmanaged processes after crashes and
+  conservatively blocks launch and management operations; never auto-kills.
+- Additional raw UEFI firmware pair names and explicit paired firmware paths.
+  Existing per-VM UEFI variables are never overwritten; size mismatches are rejected.
+- Native Linux concurrency, guest configuration and disk formats remain unchanged.
+
+See [dev.3 upgrade and QEMU checklist](Docs/V020_DEV3.md).
 
 ## v0.2.0-dev.2 — Concurrent native Linux sessions
 
@@ -161,7 +177,7 @@ paths and /opt/local, so Finder launches do not depend on your shell PATH.
 Unzip the source. From the extracted MacLabVM directory:
 
 ```bash
-cd MacLabVM-v0.2.0-dev.2
+cd MacLabVM-v0.2.0-dev.3
 ./Scripts/check-host.sh
 swift test
 ./Scripts/build-app.sh
@@ -213,14 +229,16 @@ disk; the app provides only the VM's internal RAW disk and selected read-only me
 
 Create a new Linux VM with QEMU first. Pick same-architecture for HVF, or another CPU
 architecture for TCG. Attach a matching ISO and Start. QEMU owns a separate Cocoa display
-window. The manager controls it via a private stdin monitor, not a network listener.
-The displayed QEMU run/pause status is optimistic, based on process launch and sent
-monitor commands, not an acknowledged guest boot/state. If a guest ignores shutdown,
-resume it if paused and use its own shutdown menu. Only use Force stop as a last resort.
+window. The manager controls it via QMP over private stdin/stdout pipes, not a
+network listener. Running and paused reflect confirmed emulator state and events,
+not guest OS boot readiness. If a guest ignores shutdown, resume it if paused and
+use its own shutdown menu. Only use Force stop as a last resort.
 
 QEMU searches for these UEFI firmware files in its share directory:
 - ARM64: edk2-aarch64-code.fd and either edk2-aarch64-vars.fd (preferred) or edk2-arm-vars.fd.
 - x86-64: edk2-x86_64-code.fd and either edk2-x86_64-vars.fd or edk2-i386-vars.fd.
+- Other matching raw pairs: AAVMF_CODE.fd/AAVMF_VARS.fd (ARM64),
+  OVMF_CODE_4M.fd/OVMF_VARS_4M.fd or OVMF_CODE.fd/OVMF_VARS.fd (x86-64).
 
 If only x86-64 code is present, a compatible raw x86-64 variable-store template is still required by this backend. Inspect the installed firmware files/descriptors; do not use the ARM template for x86-64. The current version does not implement combined firmware or JSON-backed UEFI variable storage.
 
@@ -232,11 +250,18 @@ MACLAB_QEMU_SHARE="/path/to/share/qemu" \
   ./dist/MacLabVM.app/Contents/MacOS/MacLabVM
 ```
 
-Set directories, not executable or firmware file names. Firmware code is read-only and a
-private template copy becomes qemu-vars.fd. Preserve this file when backing up your VM.
+Set directories for those two variables. Alternatively, set both
+`MACLAB_QEMU_CODE` and `MACLAB_QEMU_VARS` to explicit raw firmware filenames
+from a matched distribution and architecture. MacLabVM cannot validate their
+binary compatibility. Firmware code is read-only and a private template copy
+becomes qemu-vars.fd. Preserve this file when backing up your VM. A differing
+template size will block startup; equal size alone does not prove compatibility.
 Modern QEMU builds with Cocoa and HVF support are expected. If the emulator fails, use
 Open VM folder in Finder and read qemu.log. If the app was abnormally terminated, check
 whether its QEMU process is still running before reopening an affected disk.
+Dev.3 writes qemu.pid and blocks starts if an inactive VM has a live or ambiguous
+PID marker. PID reuse is possible; older QEMU launches may not have a marker.
+Never delete a marker to bypass a genuinely running process.
 
 Windows: obtain an official architecture-appropriate ISO and valid license. The starter
 config uses NVMe virtual disk, USB input and basic graphics (RAM framebuffer on ARM); the
@@ -309,7 +334,7 @@ MacLabVM/
 │       ├── VMManager.swift         # state, persistence and lifecycle orchestration
 │       ├── Session.swift           # backend protocol
 │       ├── AppleSession.swift      # Virtualization.framework
-│       └── QEMUSession.swift       # external QEMU + monitor control
+│       └── QEMUSession.swift       # external QEMU + QMP control
 ├── Resources/                      # Info.plist, virtualization entitlement
 ├── Scripts/                        # check-host, build-app
 ├── Tests/VMCoreTests/               # validation, persistence, planner tests
@@ -340,7 +365,7 @@ See [Architecture](Docs/ARCHITECTURE.md) and [Validation checklist](Docs/VALIDAT
 - Apple graphical Linux setup: https://developer.apple.com/documentation/virtualization/running-gui-linux-in-a-virtual-machine-on-a-mac
 - macOS restore and installation: https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine
 - QEMU invocation: https://www.qemu.org/docs/master/system/invocation.html
-- QEMU monitor: https://www.qemu.org/docs/master/system/monitor.html
+- QEMU QMP: https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html
 - Homebrew: https://brew.sh/
 
 The repository contains original application source and does not bundle QEMU, guest drivers,
