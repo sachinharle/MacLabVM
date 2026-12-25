@@ -291,6 +291,7 @@ struct ControlCenter: View {
                     GroupBox {
                         VStack(alignment: .leading, spacing: 12) {
                             info("TPM", "swtpm 2.0 · persistent")
+                            info("TPM physical presence", "Disabled for HVF compatibility")
                             Divider()
                             info("UEFI", "Imported PV firmware + JSON variables")
                             Divider()

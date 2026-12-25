@@ -91,7 +91,7 @@ final class QEMUSession: VMSession {
         }
         let log = try FileHandle(forWritingTo: paths.qemuLog)
         try log.seekToEnd()
-        let profileLabel = config.windowsARM != nil ? "Windows ARM64 TPM/PV-UEFI" : "legacy/raw UEFI"
+        let profileLabel = config.windowsARM != nil ? "Windows ARM64 TPM/PV-UEFI (PPI off for HVF)" : "legacy/raw UEFI"
         try log.write(contentsOf: Data("\n--- QEMU QMP launch \(Date()) · \(profileLabel) ---\n".utf8))
         let input = Pipe()
         let output = Pipe()

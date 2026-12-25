@@ -1,3 +1,12 @@
+# v0.2.0-dev.4.2 — Apple Silicon TPM/HVF compatibility
+
+- Native Windows ARM64 profile explicitly disables the optional TPM PPI region,
+  retaining the persistent swtpm 2.0 backend and TIS device.
+- Keep HVF, PV UEFI, enrolled variables, and pre-boot QMP TPM verification.
+- Host preflight and running-process inspector report the PPI compatibility option.
+- UI discloses the PPI limitation; build number 8, no on-disk migration or reset.
+- Added launch-plan regression assertion; on-device compilation and validation pending.
+
 # v0.2.0-dev.4.1 — Windows ARM64 launch guard
 
 - Block native Windows ARM64 creation and launch when TPM/PV-UEFI profile is

@@ -27,6 +27,14 @@ for device in uefi-vars-sysbus tpm-tis-device ramfb nvme virtio-net-pci; do
     if grep -Fq "$device" <<< "$devices"; then echo "Device listed: $device"
     else echo "Missing device: $device"; status=1; fi
 done
+# Check the actual device property instead of assuming a QEMU release version.
+tpm_options="$("$qemu" -device tpm-tis-device,help 2>&1)"
+if grep -Eq '^[[:space:]]*ppi[[:space:]]*=' <<< "$tpm_options"; then
+    echo "TPM PPI compatibility property listed"
+else
+    echo "Missing tpm-tis-device ppi property; this preview requires QEMU with ppi=off support."
+    status=1
+fi
 if grep -wq emulator <<< "$backends"; then echo "TPM emulator backend listed"
 else echo "Missing TPM emulator backend"; status=1; fi
 if grep -wq hvf <<< "$accels"; then echo "HVF listed"

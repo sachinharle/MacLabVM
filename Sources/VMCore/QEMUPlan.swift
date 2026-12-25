@@ -120,12 +120,15 @@ public struct QEMUPlan {
             guard let tpmSocketName, TPMPlan.validSocketName(tpmSocketName), firmware == nil else {
                 throw VMError("Windows 11 ARM64 must use its imported PV firmware, JSON variables and private TPM socket.")
             }
+            // Native ARM HVF can abort mapping the optional TPM physical-presence
+            // RAM region. Keep the TIS device and the TPM 2.0 backend; disable
+            // only that interface for this experimental Windows profile.
             args += ["-S", "-uuid", c.id.uuidString,
                      "-bios", p.windowsFirmware.path,
                      "-device", "uefi-vars-sysbus,jsonfile=\(Self.escaped(p.windowsVariables))",
                      "-chardev", "socket,id=chrtpm,path=\(tpmSocketName)",
                      "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
-                     "-device", "tpm-tis-device,tpmdev=tpm0"]
+                     "-device", "tpm-tis-device,tpmdev=tpm0,ppi=off"]
         } else {
             guard let firmware, tpmSocketName == nil else { throw VMError("Missing raw UEFI firmware pair.") }
             // Keep the legacy pflash ordering unchanged.

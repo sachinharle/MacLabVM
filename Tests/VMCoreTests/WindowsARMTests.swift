@@ -63,7 +63,9 @@ final class WindowsARMTests: XCTestCase {
         XCTAssertTrue(args.contains(paths.windowsFirmware.path))
         XCTAssertTrue(args.contains("uefi-vars-sysbus,jsonfile=/tmp/VM,, test/windows-uefi-vars.json"))
         XCTAssertTrue(args.contains("socket,id=chrtpm,path=tpm-test.sock"))
-        XCTAssertTrue(args.contains("tpm-tis-device,tpmdev=tpm0"))
+        XCTAssertEqual(args.filter { $0.hasPrefix("tpm-tis-device,") },
+                       ["tpm-tis-device,tpmdev=tpm0,ppi=off"])
+        XCTAssertFalse(args.contains("tpm-tis-device,tpmdev=tpm0"))
         XCTAssertTrue(args.contains("emulator,id=tpm0,chardev=chrtpm"))
         XCTAssertTrue(args.contains(where: { $0.contains("id=drivers") && $0.contains("readonly=on") }))
         XCTAssertFalse(args.contains(where: { $0.contains("if=pflash") }))

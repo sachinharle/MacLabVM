@@ -48,7 +48,8 @@ for file in sorted(root.glob("*/config.json")):
     print("  TPM marker process:", "swtpm visible" if "swtpm" in helper else "not detected")
     if "qemu-system-" in qemu:
         for flag in ("-machine virt,acpi=on", "-bios", "-device uefi-vars-sysbus",
-                     "-tpmdev emulator", "-device tpm-tis-device"):
+                     "-tpmdev emulator", "-device tpm-tis-device",
+                     "-device tpm-tis-device,tpmdev=tpm0,ppi=off"):
             print(" ", flag + ":", "YES" if flag in qemu else "NO")
     log = folder / "qemu.log"
     if log.is_file():
@@ -60,6 +61,8 @@ for file in sorted(root.glob("*/config.json")):
             run = tail.split("--- QEMU QMP launch ")[-1]
             print("  QMP verified TPM in latest retained launch log:",
                   "YES" if "QMP confirmed tpm0 (tpm-tis, emulator, chrtpm)" in run else "not recorded")
+            if "HV_BAD_ARGUMENT" in run:
+                print("  Latest launch: HVF rejected a hypervisor argument; inspect qemu.log")
         except OSError:
             print("  QEMU log unreadable")
 if not found:

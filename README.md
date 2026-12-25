@@ -1,5 +1,5 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.4.1 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.4.2 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
@@ -10,6 +10,17 @@ Parallels Desktop. This source release is intended for local development on your
 > Dev.4 adds an experimental Windows 11 ARM64 security profile. Its Swift source
 > has not been compiled or run in this Linux workspace; Windows compatibility,
 > firmware and actual TPM/Secure Boot results are pending.
+
+## v0.2.0-dev.4.2 — Apple Silicon TPM/HVF compatibility
+
+User logs confirm that the secure launch reaches the TPM device, then QEMU
+aborts with HV_BAD_ARGUMENT. Build 8 disables the optional TPM physical-presence
+interface (PPI) for this native Windows profile, preserving TPM 2.0, imported
+Secure Boot firmware/variables, HVF and the paused QMP verification gate.
+Existing security state and disks are reused, not reset. PPI-related features
+may be unavailable in the guest. The workaround requires QEMU exposing the
+TPM device's ppi property; runtime and guest compatibility remain unverified.
+See [dev.4.2 upgrade and validation](Docs/V020_DEV42.md).
 
 ## v0.2.0-dev.4.1 — Windows ARM64 launch guard
 

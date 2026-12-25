@@ -1,3 +1,12 @@
+# v0.2.0-dev.4.2 validation
+
+User provided repeated QEMU status 6 failures with HV_BAD_ARGUMENT at
+tpm-tis-device initialization after the secure profile was created. Build 8
+uses the documented ppi=off device property. Source regression tests verify
+that the TPM device, emulator backend, PV variables and HVF remain configured.
+The target Mac must verify the new configuration and actual guest TPM/Secure
+Boot recognition. See [V020_DEV42.md](V020_DEV42.md).
+
 # v0.2.0-dev.4.1 validation
 
 The user's prior command line confirmed a legacy Windows launch without
