@@ -4,8 +4,13 @@ import VMCore
 /// Private, inherited stdin/stdout pipes. No network listener or public socket.
 @MainActor
 final class QMPClient {
+    private enum Reply {
+        case status(QMPStatus?)
+        case tpm([QMPTPMInfo])
+    }
+
     private struct Pending {
-        let continuation: CheckedContinuation<QMPStatus?, Error>
+        let continuation: CheckedContinuation<Reply, Error>
         let timeout: Task<Void, Never>
     }
 
@@ -63,6 +68,20 @@ final class QMPClient {
     }
 
     func execute(_ command: String, timeoutSeconds: UInt64 = 5) async throws -> QMPStatus? {
+        let reply = try await executeReply(command, timeoutSeconds: timeoutSeconds)
+        guard case let .status(status) = reply else {
+            throw VMError("Unexpected QMP reply type for \(command).")
+        }
+        return status
+    }
+
+    func queryTPM() async throws -> [QMPTPMInfo] {
+        let reply = try await executeReply("query-tpm")
+        guard case let .tpm(devices) = reply else { throw VMError("QMP query-tpm returned no valid device list.") }
+        return devices
+    }
+
+    private func executeReply(_ command: String, timeoutSeconds: UInt64 = 5) async throws -> Reply {
         if let failure { throw failure }
         guard greeted else { throw VMError("QMP greeting not received.") }
         let id = UUID().uuidString
@@ -90,14 +109,15 @@ final class QMPClient {
         for bytes in try framer.append(chunk) {
             switch try QMPEnvelope.decode(bytes) {
             case .greeting: greeted = true
-            case let .reply(id, status): complete(id, with: .success(status))
+            case let .reply(id, status): complete(id, with: .success(.status(status)))
+            case let .tpmReply(id, devices): complete(id, with: .success(.tpm(devices)))
             case let .failure(id, description): complete(id, with: .failure(VMError(description)))
             case let .event(name): onEvent?(name)
             }
         }
     }
 
-    private func complete(_ id: String, with result: Result<QMPStatus?, Error>) {
+    private func complete(_ id: String, with result: Result<Reply, Error>) {
         guard let request = pending.removeValue(forKey: id) else { return } // late reply
         request.timeout.cancel()
         request.continuation.resume(with: result)

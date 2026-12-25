@@ -30,9 +30,24 @@ public struct QMPStatus: Equatable {
     public let status: String
 }
 
+public struct QMPTPMInfo: Equatable {
+    public let id: String
+    public let model: String
+    public let backend: String
+    public let chardev: String?
+
+    /// This verifies device configuration, not guest detection or attestation.
+    public static func confirmsWindowsTPM(_ devices: [Self]) -> Bool {
+        guard devices.count == 1, let device = devices.first else { return false }
+        return device.id == "tpm0" && device.model == "tpm-tis" &&
+            device.backend == "emulator" && device.chardev == "chrtpm"
+    }
+}
+
 public enum QMPEnvelope: Equatable {
     case greeting
     case reply(id: String, status: QMPStatus?)
+    case tpmReply(id: String, devices: [QMPTPMInfo])
     case failure(id: String, description: String)
     case event(name: String)
 
@@ -47,6 +62,21 @@ public enum QMPEnvelope: Equatable {
             return .failure(id: id, description: error["desc"] as? String ?? "QMP command failed.")
         }
         guard let result = object["return"] else { throw VMError("QMP reply has neither return nor error.") }
+        if let list = result as? [[String: Any]] {
+            var devices: [QMPTPMInfo] = []
+            for entry in list {
+                guard let deviceID = entry["id"] as? String,
+                      let model = entry["model"] as? String,
+                      let options = entry["options"] as? [String: Any],
+                      let backend = options["type"] as? String else {
+                    throw VMError("Malformed QMP TPM device list.")
+                }
+                let optionsData = options["data"] as? [String: Any]
+                devices.append(QMPTPMInfo(id: deviceID, model: model, backend: backend,
+                                         chardev: optionsData?["chardev"] as? String))
+            }
+            return .tpmReply(id: id, devices: devices)
+        }
         let values = result as? [String: Any]
         let status: QMPStatus?
         if let running = values?["running"] as? Bool, let state = values?["status"] as? String {

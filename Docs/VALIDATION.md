@@ -1,3 +1,9 @@
+# v0.2.0-dev.4.1 validation
+
+The user's prior command line confirmed a legacy Windows launch without
+TPM or PV firmware. New regression cases and launch guards have been added;
+macOS compilation and runtime checks remain pending. See [V020_DEV41.md](V020_DEV41.md).
+
 # v0.2.0-dev.4 validation
 
 User reports dev.3 worked on their Apple Silicon host. New Windows security

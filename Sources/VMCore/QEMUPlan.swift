@@ -95,7 +95,7 @@ public struct QEMUPlan {
     public init(config c: VMConfiguration, paths p: VMPaths, executable: URL,
                 firmware: QEMUFirmware? = nil, tpmSocketName: String? = nil,
                 host: Architecture = .host) throws {
-        try c.validate(host: host)
+        try c.validateForCreationOrLaunch(host: host)
         guard c.backend == .qemu else { throw VMError("VM does not use QEMU.") }
         let native = c.architecture == host
         let arm = c.architecture == .arm64
@@ -120,7 +120,7 @@ public struct QEMUPlan {
             guard let tpmSocketName, TPMPlan.validSocketName(tpmSocketName), firmware == nil else {
                 throw VMError("Windows 11 ARM64 must use its imported PV firmware, JSON variables and private TPM socket.")
             }
-            args += ["-uuid", c.id.uuidString,
+            args += ["-S", "-uuid", c.id.uuidString,
                      "-bios", p.windowsFirmware.path,
                      "-device", "uefi-vars-sysbus,jsonfile=\(Self.escaped(p.windowsVariables))",
                      "-chardev", "socket,id=chrtpm,path=\(tpmSocketName)",

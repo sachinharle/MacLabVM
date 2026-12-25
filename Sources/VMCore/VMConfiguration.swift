@@ -95,6 +95,20 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
     public var usesHardwareAcceleration: Bool { architecture == .host }
     public var accelerationTitle: String { usesHardwareAcceleration ? "Hardware acceleration" : "CPU emulation" }
 
+    /// Native Windows ARM64 is a Secure Boot/vTPM profile in this preview.
+    /// Keep decoding and ordinary metadata validation of legacy VMs possible,
+    /// but do not start or create them with silently downgraded hardware.
+    public func requiresWindowsARMProfile(host: Architecture = .host) -> Bool {
+        guest == .windows && architecture == .arm64 && host == .arm64
+    }
+
+    public func validateForCreationOrLaunch(host: Architecture = .host) throws {
+        try validate(host: host)
+        if requiresWindowsARMProfile(host: host) && windowsARM == nil {
+            throw VMError("This Windows ARM64 VM is missing the TPM/Secure Boot profile. Create a new Windows ARM64 VM and select both firmware files. Your existing disk is preserved.")
+        }
+    }
+
     public func validate(host: Architecture = .host) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.count <= 100 else { throw VMError("Enter a VM name between 1 and 100 characters.") }

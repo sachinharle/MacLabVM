@@ -1,3 +1,13 @@
+# v0.2.0-dev.4.1 — Windows ARM64 launch guard
+
+- Block native Windows ARM64 creation and launch when TPM/PV-UEFI profile is
+  absent. Legacy metadata and archive/restore remain available.
+- Deterministically derive the required form from guest and architecture;
+  suggest the verified filenames in the user's firmware folder if both exist.
+- Boot secure Windows guests paused; confirm tpm0 via query-tpm before continue.
+- Read-only diagnostic script and visible build number (7).
+- Windows guest compatibility and new Swift code still need Mac validation.
+
 # v0.2.0-dev.4 — Experimental Windows 11 ARM64 security profile
 
 - New backward-compatible Windows ARM profile restricted to native Apple Silicon.

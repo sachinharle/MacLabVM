@@ -8,40 +8,74 @@ struct CreateVMView: View {
     @ObservedObject var manager: VMManager
     @Environment(\.dismiss) private var dismiss
     @State private var draft = VMConfiguration()
+    @State private var windowsProfile = WindowsARMProfile()
     @State private var failure: String?
+
+    // Derive the requirement from the actual selections, not from an
+    // asynchronously updated optional field on the draft.
+    private var requiresProfile: Bool { draft.requiresWindowsARMProfile() }
+    private var effectiveDraft: VMConfiguration {
+        var result = draft
+        result.windowsARM = requiresProfile ? windowsProfile : nil
+        return result
+    }
+
+    private var guestSelection: Binding<GuestOS> {
+        Binding(get: { draft.guest }, set: { value in
+            guard value != draft.guest else { return }
+            draft.guest = value
+            draft.mediaPath = nil
+            draft.name = value.title + " VM"
+            draft.windowsARM = nil
+            windowsProfile = WindowsARMProfile()
+            switch value {
+            case .macOS:
+                draft.architecture = .arm64; draft.backend = .apple
+                draft.memoryMiB = 8192; draft.diskGiB = 64
+            case .windows:
+                draft.architecture = .host; draft.backend = .qemu
+                draft.cpuCount = 4; draft.memoryMiB = 8192; draft.diskGiB = 80
+                suggestFirmwareFiles()
+            case .linux:
+                draft.architecture = .host; draft.backend = .apple
+            }
+        })
+    }
+
+    private var architectureSelection: Binding<Architecture> {
+        Binding(get: { draft.architecture }, set: { value in
+            guard value != draft.architecture else { return }
+            draft.architecture = value
+            if draft.guest != .macOS { draft.mediaPath = nil }
+            if draft.guest == .windows || value != .host { draft.backend = .qemu }
+            if requiresProfile { suggestFirmwareFiles() }
+            else { windowsProfile = WindowsARMProfile() }
+        })
+    }
+
+    private func suggestFirmwareFiles() {
+        guard requiresProfile, windowsProfile.firmwarePath.isEmpty,
+              windowsProfile.variableTemplatePath.isEmpty else { return }
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("MacLabVM-Firmware")
+        let code = folder.appendingPathComponent("QEMU_EFI.qemuvars.fd")
+        let vars = folder.appendingPathComponent("vars.secboot.json")
+        if FileManager.default.isReadableFile(atPath: code.path),
+           FileManager.default.isReadableFile(atPath: vars.path) {
+            windowsProfile = WindowsARMProfile(firmwarePath: code.path, variableTemplatePath: vars.path)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New virtual machine").font(.title.bold())
             Form {
                 TextField("Name", text: $draft.name)
-                Picker("Operating system", selection: $draft.guest) {
+                Picker("Operating system", selection: guestSelection) {
                     ForEach(GuestOS.allCases) { Text($0.title).tag($0) }
-                }.onChange(of: draft.guest) { _, value in
-                    draft.windowsARM = nil
-                    if value == .macOS {
-                        draft.architecture = .arm64; draft.backend = .apple
-                        draft.memoryMiB = 8192; draft.diskGiB = 64
-                    } else if value == .windows {
-                        draft.architecture = .host; draft.backend = .qemu
-                        draft.cpuCount = 4; draft.memoryMiB = 8192; draft.diskGiB = 80
-                        if Architecture.host == .arm64 { draft.windowsARM = WindowsARMProfile() }
-                    } else {
-                        draft.architecture = .host; draft.backend = .apple
-                    }
-                    draft.name = value.title + " VM"
-                    draft.mediaPath = nil
                 }
-                Picker("CPU architecture", selection: $draft.architecture) {
+                Picker("CPU architecture", selection: architectureSelection) {
                     ForEach(Architecture.allCases) { Text($0.title).tag($0) }
                 }.disabled(draft.guest == .macOS)
-                 .onChange(of: draft.architecture) { _, value in
-                    if value != .host && draft.guest != .macOS { draft.backend = .qemu }
-                    if draft.guest != .macOS { draft.mediaPath = nil }
-                    if draft.guest == .windows && value == .arm64 && Architecture.host == .arm64 {
-                        if draft.windowsARM == nil { draft.windowsARM = WindowsARMProfile() }
-                    } else { draft.windowsARM = nil }
-                }
                 Picker("Virtualization engine", selection: $draft.backend) {
                     ForEach(Backend.allCases) { Text($0.title).tag($0) }
                 }.disabled(draft.guest != .linux || draft.architecture != .host)
@@ -56,7 +90,8 @@ struct CreateVMView: View {
                         if let url = chooseMedia(guest: draft.guest) { draft.mediaPath = url.path }
                     }
                 }
-                if let profile = draft.windowsARM {
+                if requiresProfile {
+                    let profile = windowsProfile
                     Section("Windows 11 ARM64 security profile") {
                         HStack {
                             Text("EDK2 firmware")
@@ -65,7 +100,7 @@ struct CreateVMView: View {
                                 .lineLimit(1).foregroundStyle(.secondary)
                             Button("Browse…") {
                                 if let url = selectFile(message: "Select AArch64 EDK2 firmware built for QEMU PV variables, Secure Boot and TPM 2.0.") {
-                                    draft.windowsARM?.firmwarePath = url.path
+                                    windowsProfile.firmwarePath = url.path
                                 }
                             }
                         }
@@ -76,7 +111,7 @@ struct CreateVMView: View {
                                 .lineLimit(1).foregroundStyle(.secondary)
                             Button("Browse…") {
                                 if let url = selectFile(message: "Select a QEMU v2 JSON template with trusted Secure Boot enrollment.", type: .json) {
-                                    draft.windowsARM?.variableTemplatePath = url.path
+                                    windowsProfile.variableTemplatePath = url.path
                                 }
                             }
                         }
@@ -85,9 +120,9 @@ struct CreateVMView: View {
                             Spacer()
                             Text(profile.driverISOURL?.lastPathComponent ?? "Optional").lineLimit(1).foregroundStyle(.secondary)
                             Button("Browse…") {
-                                if let url = chooseMedia(guest: .windows) { draft.windowsARM?.driverISOPath = url.path }
+                                if let url = chooseMedia(guest: .windows) { windowsProfile.driverISOPath = url.path }
                             }
-                            Button("Remove") { draft.windowsARM?.driverISOPath = nil }
+                            Button("Remove") { windowsProfile.driverISOPath = nil }
                                 .disabled(profile.driverISOURL == nil)
                         }
                         Text("Requires swtpm and compatible firmware. Uses private persistent UEFI and TPM state. Secure Boot and Windows readiness must be confirmed in the guest.")
@@ -106,11 +141,11 @@ struct CreateVMView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create") {
-                    if manager.create(draft) { dismiss() }
+                    if manager.create(effectiveDraft) { dismiss() }
                     else { failure = manager.error; manager.error = nil }
                 }.keyboardShortcut(.defaultAction).disabled(validationError != nil)
             }
-        }.padding(24).frame(width: 640, height: draft.windowsARM == nil ? 560 : 740)
+        }.padding(24).frame(width: 640, height: requiresProfile ? 740 : 560)
     }
     private func selectFile(message: String, type: UTType? = nil) -> URL? {
         let panel = NSOpenPanel()
@@ -122,7 +157,7 @@ struct CreateVMView: View {
     }
 
     private var validationError: String? {
-        do { try draft.validate(); return nil }
+        do { try effectiveDraft.validateForCreationOrLaunch(); return nil }
         catch { return error.localizedDescription }
     }
 }

@@ -23,6 +23,25 @@ final class QMPCodecTests: XCTestCase {
         XCTAssertThrowsError(try QMPEnvelope.decode(Data("invalid JSON".utf8)))
     }
 
+    func testTPMDeviceReplyRequiresExpectedEmulator() throws {
+        let response = Data(#"{"return":[{"id":"tpm0","model":"tpm-tis","options":{"type":"emulator","data":{"chardev":"chrtpm"}}}],"id":"check"}"#.utf8)
+        guard case let .tpmReply(id, devices) = try QMPEnvelope.decode(response) else {
+            return XCTFail("Expected a TPM reply")
+        }
+        XCTAssertEqual(id, "check")
+        XCTAssertTrue(QMPTPMInfo.confirmsWindowsTPM(devices))
+        let empty = try QMPEnvelope.decode(Data(#"{"id":"check","return":[]}"#.utf8))
+        XCTAssertEqual(empty, .tpmReply(id: "check", devices: []))
+        XCTAssertFalse(QMPTPMInfo.confirmsWindowsTPM([]))
+        XCTAssertFalse(QMPTPMInfo.confirmsWindowsTPM([
+            QMPTPMInfo(id: "tpm0", model: "tpm-tis", backend: "passthrough", chardev: "chrtpm")
+        ]))
+        XCTAssertFalse(QMPTPMInfo.confirmsWindowsTPM([
+            QMPTPMInfo(id: "tpm0", model: "tpm-tis", backend: "emulator", chardev: "other")
+        ]))
+        XCTAssertThrowsError(try QMPEnvelope.decode(Data(#"{"id":"check","return":[{"id":"tpm0"}]}"#.utf8)))
+    }
+
     func testFrameLimit() throws {
         var framer = QMPFramer(maximumFrameBytes: 8)
         XCTAssertThrowsError(try framer.append(Data("123456789".utf8)))

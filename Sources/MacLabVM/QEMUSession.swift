@@ -28,6 +28,7 @@ final class QEMUSession: VMSession {
     }
 
     func start() async throws -> VMActivity {
+        try config.validateForCreationOrLaunch()
         try QEMURecovery.prepareLaunch(paths)
         do {
             let plan: QEMUPlan
@@ -90,7 +91,8 @@ final class QEMUSession: VMSession {
         }
         let log = try FileHandle(forWritingTo: paths.qemuLog)
         try log.seekToEnd()
-        try log.write(contentsOf: Data("\n--- QEMU QMP launch \(Date()) ---\n".utf8))
+        let profileLabel = config.windowsARM != nil ? "Windows ARM64 TPM/PV-UEFI" : "legacy/raw UEFI"
+        try log.write(contentsOf: Data("\n--- QEMU QMP launch \(Date()) · \(profileLabel) ---\n".utf8))
         let input = Pipe()
         let output = Pipe()
         // A QEMU exit can race a monitor write; prevent SIGPIPE terminating the manager.
@@ -124,6 +126,22 @@ final class QEMUSession: VMSession {
         qmp.beginReading()
         do {
             try await qmp.handshake()
+            if config.windowsARM != nil {
+                // The launch plan includes -S. Check the QEMU device before
+                // allowing the firmware/installer to execute any instructions.
+                let beforeBoot = try await qmp.queryStatus()
+                guard !beforeBoot.running, ["prelaunch", "paused"].contains(beforeBoot.status),
+                      tpm?.isRunning == true, !tpmFailed else {
+                    throw VMError("Windows security preflight could not confirm a paused emulator with a live TPM helper.")
+                }
+                let devices = try await qmp.queryTPM()
+                guard QMPTPMInfo.confirmsWindowsTPM(devices),
+                      tpm?.isRunning == true, !tpmFailed else {
+                    throw VMError("QMP did not confirm the configured tpm0 TIS emulator. The guest remains paused; inspect qemu.log and swtpm.log.")
+                }
+                try log.write(contentsOf: Data("QMP confirmed tpm0 (tpm-tis, emulator, chrtpm) before guest boot.\n".utf8))
+                _ = try await qmp.execute("cont")
+            }
             let status = try await qmp.queryStatus()
             let state = state(for: status)
             ready = true
@@ -132,10 +150,13 @@ final class QEMUSession: VMSession {
                 statusNote = "TPM subprocess exited; emulator state is unverified. Shut down the VM."
                 return .unresponsive
             }
-            if config.windowsARM != nil { statusNote = "TPM helper active. " + (statusNote ?? "") }
+            if config.windowsARM != nil {
+                statusNote = "QMP confirmed TPM device; guest TPM and Secure Boot still require verification. " + (statusNote ?? "")
+            }
             return state
         } catch {
             let reason = "QMP startup verification failed: \(error.localizedDescription). Check qemu.log."
+            try? log.write(contentsOf: Data((reason + "\n").utf8))
             // Once a process is launched, never release its reservation just
             // because the handshake is broken. A live process still owns disk.
             if child.isRunning {

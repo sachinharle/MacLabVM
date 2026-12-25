@@ -28,6 +28,27 @@ final class WindowsARMTests: XCTestCase {
         XCTAssertThrowsError(try vm.validate(host: .arm64))
     }
 
+    func testNativeLegacyProfileCannotCreateOrLaunch() throws {
+        var legacy = config()
+        legacy.windowsARM = nil
+        // Legacy metadata remains readable; admission and creation are strict.
+        XCTAssertNoThrow(try legacy.validate(host: .arm64))
+        XCTAssertTrue(legacy.requiresWindowsARMProfile(host: .arm64))
+        XCTAssertThrowsError(try legacy.validateForCreationOrLaunch(host: .arm64))
+        XCTAssertNoThrow(try legacy.validateForCreationOrLaunch(host: .x86_64))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = VMStore(root: folder)
+        XCTAssertThrowsError(try store.create(legacy, host: .arm64))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.paths(for: legacy.id).directory.path))
+        let executable = URL(fileURLWithPath: "/tmp/qemu-system-aarch64")
+        let firmware = QEMUFirmware(code: URL(fileURLWithPath: "/tmp/code.fd"),
+                                   variables: URL(fileURLWithPath: "/tmp/vars.fd"))
+        XCTAssertThrowsError(try QEMUPlan(config: legacy, paths: store.paths(for: legacy.id),
+                                          executable: executable, firmware: firmware, host: .arm64))
+        XCTAssertNoThrow(try config().validateForCreationOrLaunch(host: .arm64))
+    }
+
     func testProfilePlanUsesPrivatePersistentTPMAndPVVariables() throws {
         let vm = config()
         let paths = VMPaths(directory: URL(fileURLWithPath: "/tmp/VM, test"))
@@ -37,6 +58,7 @@ final class WindowsARMTests: XCTestCase {
         let args = try QEMUPlan(config: vm, paths: paths, executable: executable,
                                 tpmSocketName: helper.socketName, host: .arm64).arguments
         XCTAssertTrue(args.contains("hvf"))
+        XCTAssertTrue(args.contains("-S"))
         XCTAssertTrue(args.contains("virt,acpi=on"))
         XCTAssertTrue(args.contains(paths.windowsFirmware.path))
         XCTAssertTrue(args.contains("uefi-vars-sysbus,jsonfile=/tmp/VM,, test/windows-uefi-vars.json"))

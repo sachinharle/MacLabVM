@@ -64,6 +64,8 @@ struct ControlCenter: View {
                 Divider()
                 hostCapacity
                     .padding(14)
+                Text("MacLabVM · build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "development")")
+                    .font(.caption2).foregroundStyle(.secondary).padding(.bottom, 8)
             }.navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             if let vm = manager.selected {
@@ -306,8 +308,14 @@ struct ControlCenter: View {
                         }.padding(8)
                     } label: { Text("Windows 11 security and drivers").font(.headline) }
                 } else if vm.guest == .windows {
-                    Label("Legacy Windows experiment: no TPM or protected Secure Boot variables. Use a new Windows 11 ARM64 profile on Apple Silicon.",
+                    Label("Legacy Windows experiment: no TPM or protected Secure Boot variables.",
                           systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                    if vm.requiresWindowsARMProfile() {
+                        Text("Start is blocked because the stored configuration lacks the Windows 11 ARM64 security profile. Create a new VM; the old disk and configuration are preserved.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Button("Create a new VM…") { creating = true }
+                            .disabled(active)
+                    }
                 }
                 Button("Open VM folder in Finder", systemImage: "folder") {
                     if let folder = manager.vmFolder(vm.id) { NSWorkspace.shared.open(folder) }

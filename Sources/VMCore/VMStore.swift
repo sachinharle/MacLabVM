@@ -71,7 +71,7 @@ public struct VMStore {
         return configs.sorted { $0.createdAt < $1.createdAt }
     }
     public func create(_ config: VMConfiguration, host: Architecture = .host) throws {
-        try config.validate(host: host)
+        try config.validateForCreationOrLaunch(host: host)
         try ensureRoot()
         let p = paths(for: config.id)
         guard !fm.fileExists(atPath: p.directory.path) else { throw VMError("VM ID already exists.") }

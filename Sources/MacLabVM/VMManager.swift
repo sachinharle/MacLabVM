@@ -86,6 +86,7 @@ final class VMManager: ObservableObject {
 
     func startBlockReason(for vm: VMConfiguration) -> String? {
         do {
+            try vm.validateForCreationOrLaunch()
             try checkUnmanagedQEMU()
             try hostBudget.validateAdmission(vm, active: runs.values.map { $0.configuration })
             return nil
@@ -95,6 +96,7 @@ final class VMManager: ObservableObject {
     func create(_ config: VMConfiguration) -> Bool {
         guard let store else { return false }
         do {
+            try config.validateForCreationOrLaunch()
             try checkMedia(config)
             try store.validateSharedFolder(config)
             try store.create(config)
@@ -216,6 +218,7 @@ final class VMManager: ObservableObject {
     }
 
     private func preflight(_ config: VMConfiguration, paths: VMPaths, store: VMStore) throws -> String {
+        try config.validateForCreationOrLaunch()
         try checkUnmanagedQEMU()
         try hostBudget.validateAdmission(config, active: runs.values.map { $0.configuration })
         if config.windowsARM != nil {
