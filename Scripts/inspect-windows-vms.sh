@@ -42,6 +42,10 @@ for file in sorted(root.glob("*/config.json")):
     print("  Recorded Windows security profile:", "YES" if profile else "NO (legacy)")
     for name in ("windows-firmware.fd", "windows-uefi-vars.json", "tpm-state"):
         print(" ", name + ":", "present" if (folder / name).exists() else "missing")
+    if profile:
+        attached = vm["windowsARM"].get("guestToolsAttached") is True
+        print("  Guest Tools attachment:", "YES" if attached else "NO")
+        print("  Guest Tools local ISO:", "present" if (folder / "maclabvm-guest-tools-v1.iso").is_file() else "missing")
     qemu = process_for(folder / "qemu.pid")
     helper = process_for(folder / "swtpm.pid")
     print("  QEMU marker process:", "QEMU visible" if "qemu-system-" in qemu else "not detected")
@@ -50,7 +54,9 @@ for file in sorted(root.glob("*/config.json")):
         for flag in ("-display cocoa,zoom-to-fit=on", "-device ramfb", "-device virtio-gpu-pci",
                      "-machine virt,acpi=on", "-bios", "-device uefi-vars-sysbus",
                      "-tpmdev emulator", "-device tpm-tis-device",
-                     "-device tpm-tis-device,tpmdev=tpm0,ppi=off"):
+                     "-device tpm-tis-device,tpmdev=tpm0,ppi=off",
+                     "id=guesttools,media=cdrom,format=raw,readonly=on",
+                     "drive=guesttools"):
             print(" ", flag + ":", "YES" if flag in qemu else "NO")
     log = folder / "qemu.log"
     if log.is_file():

@@ -1,3 +1,12 @@
+# v0.2.0-dev.5.1 validation
+
+The user confirmed Build 9 higher-resolution Windows operation after VirtIO
+graphics driver and resolution-helper setup. Build 10 includes GuestToolsTests
+for optional profile decoding, argument preservation, media validation and
+storage/archive behavior. Local checks are static only; Swift/Xcode, hdiutil
+and Windows PowerShell are not available in this workspace. Follow the
+[Build 10 checklist](V020_DEV51.md) on the target Mac.
+
 # v0.2.0-dev.5 validation
 
 Build 8 completed a Windows 11 ARM64 installation on the user's Mac, as reported

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import VMCore
@@ -268,7 +269,14 @@ final class QEMUSession: VMSession {
         throw VMError("QEMU is still running. No resource or disk reservation was released.")
     }
 
-    func showDisplay() {} // QEMU owns its Cocoa window.
+    func showDisplay() {
+        // Activate only the process owned by this session; do not search by name
+        // or send synthetic keyboard events. Cocoa still owns its guest window.
+        guard let process, process.isRunning,
+              let app = NSRunningApplication(processIdentifier: process.processIdentifier) else { return }
+        app.unhide()
+        app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
 
     private func finished(status: Int32, pid: Int32) {
         guard process != nil else { return }

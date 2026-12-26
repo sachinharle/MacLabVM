@@ -1,15 +1,28 @@
 # MacLabVM
-**Personal macOS virtualization workbench · v0.2.0-dev.5 · developer preview**
+**Personal macOS virtualization workbench · v0.2.0-dev.5.1 · developer preview**
 
 MacLabVM is an original SwiftUI application that orchestrates Apple's Virtualization
 framework and an independently installed QEMU. It is not a clone of or affiliated with
 Parallels Desktop. This source release is intended for local development on your own Mac.
 
-> **Status:** The user successfully installed Ubuntu Server, tested concurrent
-> native Linux guests, and completed a Windows 11 ARM64 installation on Build 8
-> with QEMU/HVF and the ARM64 VirtIO network driver. Guest-side TPM and Secure
-> Boot attestation, installed-system restarts and Build 9 runtime tests remain
-> pending. This source release has not been compiled in the Linux workspace.
+> **Status:** Ubuntu Server, concurrent native Linux, Windows 11 ARM64 installation,
+> networking and high-resolution Windows display have been confirmed by the
+> user on earlier builds. Guest-side TPM/Secure Boot attestation and Build 10
+> macOS compilation and runtime tests remain pending.
+
+## v0.2.0-dev.5.1 — Windows Guest Tools (Build 10)
+
+- Optional VM-local, read-only companion ISO with original PowerShell tools.
+- Stage signed ARM64 NetKVM and VirtIO GPU drivers from a separately supplied
+  official driver ISO; optionally register the resolution helper. Preserve
+  existing service installations. No driver binaries are bundled.
+- Read-only guest status and optional explicit resolution request. No script
+  execution or driver installation happens merely by attaching the ISO.
+- Bring the owned QEMU Cocoa display process forward; native window ownership
+  and dynamic resolution are unchanged.
+- Existing Windows security state, display preferences and disk are preserved.
+
+See [Build 10 upgrade and validation](Docs/V020_DEV51.md).
 
 ## v0.2.0-dev.5 — Display, media and recovery
 

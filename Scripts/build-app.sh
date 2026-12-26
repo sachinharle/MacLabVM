@@ -28,7 +28,11 @@ mkdir -p dist
 STAGE="$(mktemp -d "$PWD/dist/.stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/MacLabVM.app"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# Bundle only our scripts; no third-party drivers or bootable firmware.
+hdiutil makehybrid -iso -joliet -default-volume-name MACLABTOOLS \
+  -o "$APP/Contents/Resources/MacLabVM-GuestTools-v1.iso" "$PWD/Resources/GuestTools"
+test -s "$APP/Contents/Resources/MacLabVM-GuestTools-v1.iso"
 cp "$BIN_DIR/MacLabVM" "$APP/Contents/MacOS/MacLabVM"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" Resources/MacLabVM.entitlements

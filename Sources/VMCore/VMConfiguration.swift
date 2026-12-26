@@ -46,11 +46,16 @@ public struct WindowsARMProfile: Codable, Equatable {
     public var firmwarePath: String
     public var variableTemplatePath: String
     public var driverISOPath: String?
+    // Missing on older VMs: no companion media attached.
+    public var guestToolsAttached: Bool?
+    public var hasGuestTools: Bool { guestToolsAttached == true }
 
-    public init(firmwarePath: String = "", variableTemplatePath: String = "", driverISOPath: String? = nil) {
+    public init(firmwarePath: String = "", variableTemplatePath: String = "", driverISOPath: String? = nil,
+                guestToolsAttached: Bool? = nil) {
         self.firmwarePath = firmwarePath
         self.variableTemplatePath = variableTemplatePath
         self.driverISOPath = driverISOPath
+        self.guestToolsAttached = guestToolsAttached
     }
 
     public var driverISOURL: URL? { driverISOPath.map { URL(fileURLWithPath: $0) } }
@@ -138,6 +143,9 @@ public struct VMConfiguration: Codable, Identifiable, Equatable {
             guard profile.firmwarePath.hasPrefix("/"), profile.variableTemplatePath.hasPrefix("/"),
                   URL(fileURLWithPath: profile.variableTemplatePath).pathExtension.lowercased() == "json" else {
                 throw VMError("Choose compatible AArch64 PV-variable firmware and an enrolled QEMU JSON variable template.")
+            }
+            if profile.hasGuestTools && mediaURL != nil {
+                throw VMError("Eject the Windows installer before attaching Guest Tools. This preview reserves the existing USB ports for keyboard, tablet, driver and companion media.")
             }
             if let driver = profile.driverISOURL {
                 guard profile.driverISOPath?.hasPrefix("/") == true,

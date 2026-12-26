@@ -169,6 +169,9 @@ final class VMManager: ObservableObject {
             try checkUnmanagedQEMU()
             try config.validate()
             let mediaNote = try checkMedia(config)
+            if config.windowsARM?.hasGuestTools == true {
+                try GuestToolsImage.checkDistinctMedia(config: config, paths: store.paths(for: id))
+            }
             try store.save(config)
             machines[index] = config
             notices[id] = url == nil ? "Installation media ejected." : "Installation media attached." + (mediaNote.map { " " + $0 } ?? "")
@@ -184,9 +187,37 @@ final class VMManager: ObservableObject {
             try checkUnmanagedQEMU()
             try config.validate()
             try checkMedia(config)
+            if config.windowsARM?.hasGuestTools == true {
+                try GuestToolsImage.checkDistinctMedia(config: config, paths: store.paths(for: id))
+            }
             try store.save(config)
             machines[index] = config
             notices[id] = url == nil ? "Driver ISO ejected." : "Read-only driver ISO attached."
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func setGuestToolsAttached(_ attach: Bool, for id: UUID) {
+        guard !isActive(id), let store, let index = machines.firstIndex(where: { $0.id == id }),
+              machines[index].windowsARM != nil else { return }
+        var config = machines[index]
+        do {
+            try checkUnmanagedQEMU()
+            let paths = store.paths(for: id)
+            config.windowsARM?.guestToolsAttached = attach ? true : nil
+            try config.validate()
+            if attach {
+                guard let source = Bundle.main.url(forResource: "MacLabVM-GuestTools-v1", withExtension: "iso") else {
+                    throw VMError("Guest Tools image is missing from this app. Rebuild using Scripts/build-app.sh.")
+                }
+                try GuestToolsImage.checkDistinctMedia(config: config, paths: paths)
+                try GuestToolsImage.prepare(from: source, paths: paths)
+                try GuestToolsImage.validateAttachment(config: config, paths: paths)
+            }
+            try store.save(config)
+            machines[index] = config
+            notices[id] = attach
+                ? "Guest Tools attached for the next boot. Run scripts explicitly inside Windows; no automatic installation."
+                : "Guest Tools ejected. The local companion image and all guest data are preserved."
         } catch { self.error = error.localizedDescription }
     }
 
@@ -287,6 +318,9 @@ final class VMManager: ObservableObject {
         try hostBudget.validateAdmission(config, active: runs.values.map { $0.configuration })
         if config.windowsARM != nil {
             try WindowsFirmwareStore.validateExisting(paths)
+            if config.windowsARM?.hasGuestTools == true {
+                try GuestToolsImage.validateAttachment(config: config, paths: paths)
+            }
             _ = try TPMPlan.discover()
         }
         try store.validateSharedFolder(config)

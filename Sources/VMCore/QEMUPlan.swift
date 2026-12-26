@@ -149,6 +149,11 @@ public struct QEMUPlan {
             args += ["-drive", "if=none,id=drivers,media=cdrom,format=raw,readonly=on,file=\(Self.escaped(drivers))",
                      "-device", "usb-storage,bus=xhci.0,drive=drivers"]
         }
+        if c.windowsARM?.hasGuestTools == true {
+            try GuestToolsImage.validateAttachment(config: c, paths: p)
+            args += ["-drive", "if=none,id=guesttools,media=cdrom,format=raw,readonly=on,file=\(Self.escaped(p.guestToolsISO))",
+                     "-device", "usb-storage,bus=xhci.0,drive=guesttools"]
+        }
         self.executable = executable
         self.arguments = args
     }

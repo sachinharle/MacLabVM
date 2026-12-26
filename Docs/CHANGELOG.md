@@ -1,3 +1,17 @@
+# v0.2.0-dev.5.1 — Windows Guest Tools preview (Build 10)
+
+- Create a read-only companion ISO at app build time, attach/eject only while
+  stopped, and preserve it when archiving a VM.
+- Backward-compatible optional attachment metadata; no disk, TPM, UEFI or
+  display changes to existing configurations.
+- ARM64 driver and optional resolution service installer, read-only guest
+  diagnostics and one-shot resolution request, using separately obtained
+  signed VirtIO files.
+- Bring existing QEMU display process forward. No embedded display or automatic
+  display synchronization yet.
+- Added regression test sources and validation instructions. Mac and Windows
+  execution not tested in the Linux workspace.
+
 # v0.2.0-dev.5 — Display, media and recovery (Build 9)
 
 - Preserve Build 8 Windows installation baseline and security profile.

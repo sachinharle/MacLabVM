@@ -15,6 +15,7 @@ public struct VMPaths {
     public var qemuPID: URL { file("qemu.pid") }
     public var windowsFirmware: URL { file("windows-firmware.fd") }
     public var windowsVariables: URL { file("windows-uefi-vars.json") }
+    public var guestToolsISO: URL { file("maclabvm-guest-tools-v1.iso") }
     public var tpmState: URL { file("tpm-state") }
     public var tpmPID: URL { file("swtpm.pid") }
     public var tpmLog: URL { file("swtpm.log") }

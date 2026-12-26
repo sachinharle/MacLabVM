@@ -224,8 +224,8 @@ struct ControlCenter: View {
                 }
                 HStack(spacing: 10) {
                     if active {
-                        if vm.backend == .apple && [.running, .paused].contains(state) {
-                            Button("Show display", systemImage: "display") { manager.showDisplay(vm.id) }
+                        if [.running, .paused].contains(state) {
+                            Button(vm.backend == .qemu ? "Bring display forward" : "Show display", systemImage: "display") { manager.showDisplay(vm.id) }
                                 .buttonStyle(.borderedProminent).tint(.teal)
                         }
                         Button(state == .paused ? "Resume" : "Pause",
@@ -344,6 +344,31 @@ struct ControlCenter: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }.padding(8)
                     } label: { Text("Windows 11 security and drivers").font(.headline) }
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 10) {
+                            info("Companion ISO", profile.hasGuestTools ? "Attached · read-only" : "Not attached")
+                            HStack {
+                                Button("Prepare & attach Guest Tools ISO") {
+                                    manager.setGuestToolsAttached(true, for: vm.id)
+                                }.disabled(active || profile.hasGuestTools || vm.mediaURL != nil)
+                                Button("Eject Guest Tools ISO") {
+                                    manager.setGuestToolsAttached(false, for: vm.id)
+                                }.disabled(active || !profile.hasGuestTools)
+                            }
+                            if vm.mediaURL != nil {
+                                Text("After Windows installation, eject the installer before attaching Guest Tools.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if profile.driverISOURL == nil {
+                                Text("Attach the official ARM64-capable VirtIO driver ISO separately for driver or resolution setup.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text("After boot, find MACLABTOOLS in Windows File Explorer. Open README.txt and review the PowerShell scripts. Run Status.ps1 first on an existing installation.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text("No drivers are bundled. No scripts run automatically. Existing graphics settings, disk, TPM and UEFI state are unchanged by attachment.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.padding(8)
+                    } label: { Text("Windows Guest Tools · preview").font(.headline) }
                 } else if vm.guest == .windows {
                     Label("Legacy Windows experiment: no TPM or protected Secure Boot variables.",
                           systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
